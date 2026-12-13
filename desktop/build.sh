@@ -2,6 +2,9 @@
 set -eu
 cd "$(dirname "$0")"
 [ "$(uname -s)" = Darwin ] || { echo '请在 macOS 上构建。' >&2; exit 1; }
+if ! command -v go >/dev/null 2>&1 && [ -x "$HOME/sdk/go/bin/go" ]; then
+  export PATH="$HOME/sdk/go/bin:$PATH"
+fi
 
 name='token-free-model'
 id='me.sangmu.token-free-model'
@@ -13,6 +16,18 @@ contents="$stage/$name.app/Contents"
 resources="$contents/Resources"
 gateway="$resources/gateway"
 mkdir -p "$contents/MacOS" "$gateway/bin" "$gateway/src" "$gateway/examples"
+
+# Keep the rounded artwork inside the macOS icon canvas at both display scales.
+iconset="$stage/AppIcon.iconset"
+mkdir "$iconset"
+sips -z 824 824 ../assets/brand/icon.png --out "$stage/art.png" >/dev/null
+sips -p 1024 1024 "$stage/art.png" --out "$stage/icon.png" >/dev/null
+for size in 16 32 128 256 512; do
+  base="$iconset/icon_${size}x${size}"
+  sips -Z "$size" "$stage/icon.png" --out "$base.png" >/dev/null
+  sips -Z "$((size * 2))" "$stage/icon.png" --out "$base@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$resources/AppIcon.icns"
 
 # Only ship the gateway's sources and public defaults. The work directory and
 # any .env, custom configuration or quota files remain outside the bundle.
@@ -38,6 +53,7 @@ cat > "$contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>$name</string>
   <key>CFBundleExecutable</key><string>$name</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundleIdentifier</key><string>$id</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>$version</string>

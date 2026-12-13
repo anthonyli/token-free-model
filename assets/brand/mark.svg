@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">TF</title>
+  <path fill="#19191B" d="M3 43C4 30 14 21 29 21H72C94 21 111 17 126 7C121 28 105 38 82 41C59 44 47 57 47 79V95L24 116V43Z"/>
+  <path fill="#F45118" d="M60 116V81C60 64 68.5 55.5 86 52C100 49.2 111 46 120 40C116 55.5 106.5 63 89 66.5L80 68.3V82Q97 79 108 71C104.5 82 96 89 85 92.5Q81.96 93.47 78 97.32Z"/>
+</svg>
