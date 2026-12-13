@@ -18,6 +18,12 @@ magpie plugin login token-free-model 1
 
 从主项目源码运行时，也可在「添加插件」中选择 `plugins/token-free-model-plugin` 文件夹，使用期间请保留该目录。已用 TFM 桌面端导入同名自定义供应商时，无需重复安装。
 
+## 同一对话如何选模型
+
+Magpie 提供会话 ID 时，插件会通过 `X-TFM-Session-Id` 请求头把它传给本机 TFM。默认设置下，使用 `auto` 或 `auto-local` 时，网关会优先尝试同一对话上次成功的模型。比如第一轮因额度不足从 A 切到 B，下一轮会优先用仍可用的 B。
+
+没有会话 ID 时，网关每次重新选路。对话历史和工具结果仍需由客户端随请求一并发送。直接导入自定义供应商不会经过这个插件。
+
 ## 使用范围
 
 无需向插件提供任何平台密钥。插件只连接本机回环地址。共享电脑和远程服务器请启用网关鉴权，改用 Magpie 自定义供应商。使用 `auto` 时，请求可能先后发给多家云端服务商。详情见[插件隐私说明](PRIVACY.md)和[网关隐私政策](https://github.com/anthonyli/token-free-model/blob/main/PRIVACY.md)。

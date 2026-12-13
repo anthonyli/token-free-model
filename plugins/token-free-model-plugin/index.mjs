@@ -1,9 +1,13 @@
 // Standalone OpenCode provider for Magpie. This package is installed on
 // the client. It never needs access to upstream accounts or gateway files.
+import { createHash } from 'node:crypto';
+
 const id = 'token-free-model';
 const sdk = '@ai-sdk/openai-compatible';
 const home = 'http://127.0.0.1:3426/v1';
 const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const sessionHeader = 'X-TFM-Session-Id';
+const validSession = /^[\x21-\x2b\x2d-\x7e]{1,256}$/;
 
 function endpoint(value) {
   try {
@@ -72,6 +76,12 @@ export async function TokenFreeModelPlugin() {
       config.provider ??= {};
       config.provider[id] = { name: 'token-free-model', npm: sdk, api: home, models: { auto: { name: '自动切换 · auto' } } };
     },
+    'chat.headers'({ model, sessionID }, output) {
+      if (model?.providerID !== id || typeof sessionID !== 'string' || !sessionID) return;
+      const value = validSession.test(sessionID) ? sessionID : createHash('sha256').update(sessionID).digest('hex');
+      if (output.headers instanceof Headers) output.headers.set(sessionHeader, value);
+      else output.headers[sessionHeader] = value;
+    },
     auth: {
       provider: id,
       methods: [
@@ -87,9 +97,14 @@ export async function TokenFreeModelPlugin() {
             if (url.href !== baseURL + '/chat/completions' || init?.method !== 'POST') {
               throw new Error('请求地址与所选网关不一致');
             }
-            const headers = new Headers(init.headers);
-            for (const name of ['authorization', 'x-api-key', 'cookie', 'proxy-authorization']) headers.delete(name);
-            return fetch(url, { ...init, headers, redirect: 'error' });
+            // Only the conversation id crosses the host boundary. The local
+            // gateway needs neither caller credentials nor vendor headers.
+            const incoming = new Headers(init.headers);
+            const headers = new Headers({ 'content-type': 'application/json' });
+            const sessionID = incoming.get(sessionHeader);
+            if (sessionID && validSession.test(sessionID)) headers.set(sessionHeader, sessionID);
+            if (incoming.get('accept')?.includes('text/event-stream')) headers.set('accept', 'text/event-stream');
+            return fetch(url, { method: 'POST', headers, body: init.body, signal: init.signal, credentials: 'omit', redirect: 'error' });
           },
         };
       },

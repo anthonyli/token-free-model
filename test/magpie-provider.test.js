@@ -41,6 +41,7 @@ test('Magpie 原生插件只需连接本机，目录与指定模型 ID 保持一
   const bodies = [];
   const target = await upstream(t, async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer mock-upstream-secret');
+    assert.equal(req.headers['x-tfm-session-id'], undefined);
     const body = await bodyOf(req);
     bodies.push(body.model);
     body.stream ? streamReply(res, 'answer') : reply(res, 'answer');
@@ -63,8 +64,10 @@ test('Magpie 原生插件只需连接本机，目录与指定模型 ID 保持一
   const loader = await hooks.auth.loader(async () => auth);
   assert.equal(loader.baseURL, baseURL);
   for (const stream of [false, true]) {
+    const headers = { 'Content-Type': 'application/json' };
+    await hooks['chat.headers']({ model: { providerID: hooks.provider.id }, sessionID: 'same-chat' }, { headers });
     const res = await loader.fetch(loader.baseURL + '/chat/completions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers,
       body: JSON.stringify({ model: stream ? m.api.id : 'auto', stream, messages: [{ role: 'user', content: 'hi' }] }),
     });
     assert.equal(res.status, 200);
@@ -93,7 +96,32 @@ test('免 Key 插件拒绝远程 URL、非网关接口和需要密钥的网关',
   }
 });
 
-test('插件不透传宿主密钥，拒绝跨地址重定向', async (t) => {
+test('只有 TFM 收到 Magpie 会话 ID，不能直接写入请求头的会话使用稳定摘要', async (t) => {
+  const hooks = await TokenFreeModelPlugin();
+  const model = { providerID: hooks.provider.id };
+  const seen = [];
+  const baseURL = await upstream(t, (req, res) => {
+    seen.push(req.headers['x-tfm-session-id']);
+    reply(res);
+  });
+  const loader = await hooks.auth.loader(async () => ({ type: 'api', metadata: { baseURL } }));
+  const other = {};
+  await hooks['chat.headers']({ model: { providerID: 'other' }, sessionID: 'another-chat' }, { headers: other });
+  assert.deepEqual(other, {});
+  for (const sessionID of ['ses_abc-123', '中文会话, 1', '中文会话, 1', 'x'.repeat(257), 'bad\nheader', undefined]) {
+    const headers = {};
+    await hooks['chat.headers']({ model, sessionID }, { headers });
+    const response = await loader.fetch(baseURL + '/chat/completions', { method: 'POST', headers, body: '{}' });
+    await response.json();
+  }
+  assert.equal(seen[0], 'ses_abc-123');
+  for (const digest of seen.slice(1, 5)) assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(seen[1], seen[2]);
+  assert.notEqual(seen[2], seen[3]);
+  assert.equal(seen[5], undefined);
+});
+
+test('插件不透传宿主密钥和任意自定义头，拒绝跨地址重定向', async (t) => {
   const hooks = await TokenFreeModelPlugin();
   let redirected = false;
   const target = await upstream(t, (_, res) => { redirected = true; res.end(); });
@@ -105,10 +133,19 @@ test('插件不透传宿主密钥，拒绝跨地址重定向', async (t) => {
   });
   const loader = await hooks.auth.loader(async () => ({ type: 'api', key: 'local', metadata: { baseURL } }));
   await assert.rejects(loader.fetch(baseURL + '/chat/completions', {
-    method: 'POST', headers: { Authorization: 'Bearer example', Cookie: 'test', 'X-Api-Key': 'example' },
+    method: 'POST', headers: {
+      Authorization: 'Bearer example', Cookie: 'test', 'X-Api-Key': 'example', 'Proxy-Authorization': 'secret',
+      'X-Private-Data': 'secret', 'X-Magpie-Caller-Agent': 'private-agent', 'X-TFM-Session-Id': 'invalid, pair',
+      Accept: 'text/event-stream, secret',
+    },
   }));
   assert.equal(headers.authorization, undefined);
   assert.equal(headers.cookie, undefined);
   assert.equal(headers['x-api-key'], undefined);
+  assert.equal(headers['proxy-authorization'], undefined);
+  assert.equal(headers['x-private-data'], undefined);
+  assert.equal(headers['x-magpie-caller-agent'], undefined);
+  assert.equal(headers['x-tfm-session-id'], undefined);
+  assert.equal(headers.accept, 'text/event-stream');
   assert.equal(redirected, false);
 });
