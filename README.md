@@ -10,7 +10,7 @@ token-free-model（简称 TFM，中文名「Token 自由」）是一款**主要�
 
 ## 本机直接使用
 
-目前提供源码，桌面界面和图标仍在设计中。安装 Node.js 22.15+ 后，在终端执行以下命令。无需安装 npm 依赖。
+安装 Node.js 22.15+ 后，在终端执行以下命令。无需安装 npm 依赖。
 
 ```sh
 git clone https://github.com/anthonyli/token-free-model.git
@@ -18,7 +18,7 @@ cd token-free-model
 npm start
 ```
 
-需要命令行快捷方式时，可在项目根目录执行 `npm link`。此后 `tfm` 和 `token-free-model` 指向同一条命令，例如 `tfm --help` 或 `tfm plugin list`。直接调用 CLI 时请先设置环境变量，使用项目里的 `.env` 时可执行 `npm start`。
+需要命令行快捷方式时，可在项目根目录执行 `npm link`。此后 `tfm` 和 `token-free-model` 指向同一条命令，例如 `tfm --help` 或 `tfm plugin list`。CLI 读取当前目录的 `.env`，已设置的进程环境变量优先。
 
 网关默认监听 `http://127.0.0.1:3426/v1`。新安装只需配置上游来源，不用再创建一把网关密钥。本机应用模型填 `auto`，API Key 可留空，必填时填 `local` 占位。先启用至少一个来源，详见[选择来源](#选择来源)。
 
@@ -48,6 +48,21 @@ magpie plugin login token-free-model 1
 `npm run catalog` 和 `npm run models` 中的 `modelTypes` 包含每个目录条目的 `id`、`inputs` 和 `outputs`。仅目录条目可能收费或尚未接入，不加入自动路由。`GET /v1/models` 只列路由和可选的聊天模型，附带 `input_modalities` 与 `output_modalities`。当前未提供单独的图片、视频或音频生成 API。
 
 ## 直接部署到服务器
+
+### 独立 Node.js 服务
+
+在源码根目录用 Node.js 22.15+ 执行以下命令。安装本地 npm 包或运行过 `npm link` 后，可把 `node bin/server.js` 换成 `tfm`。
+
+```sh
+node bin/server.js init      # 首次生成 .env 和独立网关密钥，不覆盖已有文件
+# 在 .env 配置获准使用的模型来源
+node bin/server.js models
+node bin/server.js start     # 前台常驻，另一个终端在同目录运行 tfm status
+```
+
+产品后端使用 `http://127.0.0.1:3426/v1`、`.env` 里的 `GATEWAY_API_KEY` 和模型 `auto`。多轮对话在每次请求上带相同的 `X-TFM-Session-Id`，下一段对话换一个随机 ID。共享部署关闭免密，详见[多产品 Key 和程序化启动](docs/server-plan.md)、[会话路由](docs/routing-plan.md)和 [Magpie 兼容范围](docs/magpie-compatibility.md)。
+
+### 已有 Docker Compose 脚本
 
 网关独立运行，无需安装 Magpie 或打开桌面窗口。在有 Docker Compose 的服务器上克隆仓库，进入源码根目录执行以下命令。
 

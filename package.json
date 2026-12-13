@@ -31,7 +31,8 @@
     "examples/agnes.config.json", "examples/mixed.config.json", "examples/workbuddy.config.json",
     "plugins/token-free-model-plugin/index.mjs", "plugins/token-free-model-plugin/package.json",
     "plugins/token-free-model-plugin/README.md", "plugins/token-free-model-plugin/LICENSE",
-    "plugins/token-free-model-plugin/PRIVACY.md", "docs/plugins.md", "deploy/up.sh", "deploy/README.md",
+    "plugins/token-free-model-plugin/PRIVACY.md", "docs/plugins.md", "docs/routing-plan.md",
+    "docs/server-plan.md", "docs/magpie-compatibility.md", "deploy/up.sh", "deploy/README.md",
     "Dockerfile", ".dockerignore", "compose.yaml", ".env.example", "LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES"
   ]
 }

@@ -1,0 +1,74 @@
+# TFM 自动切换与上下文
+
+2026-12-13 · [独立服务、CLI](server-plan.md)、桌面网关和 SDK 共用同一套路由。
+
+**默认让一次对话尽量留在上次成功的模型和账号上。** A 额度耗尽，B 成功接手后，A 恢复可以服务新对话。当前对话只要 B 仍合适，就继续用 B。产品明确指定主备关系时，才在下一轮优先回到已恢复的主模型。两种策略都保护同一轮的工具调用。
+
+## 接入
+
+产品后端为每段对话生成一个随机标识，多轮复用，换用户或新对话换标识。每次请求仍要发送所需的历史和工具结果。会话标识只用于选路，不能用它或 `previous_response_id` 找回消息。
+
+```http
+POST /v1/chat/completions HTTP/1.1
+Authorization: Bearer <产品的网关 Key>
+X-TFM-Session-Id: 6ec8e3a4-587c-4051-b867-879991ddf389
+Content-Type: application/json
+
+{"model":"auto","messages":[{"role":"user","content":"你好"}]}
+```
+
+`/v1/responses` 和 `/v1/messages` 也支持该请求头。使用 SDK 时通过第二参数传入，SDK 调用方负责从可信身份生成 `clientId`。不要使用邮箱、API Key 等个人信息或凭据作为会话 ID。
+
+```js
+const options = { clientId: 'product-a', sessionId: '6ec8e3a4-587c-4051-b867-879991ddf389' };
+const result = await gateway.chatCompletions({ model: 'auto', messages }, options);
+```
+
+- 会话 ID 为 1 到 256 个可打印 ASCII 字符，不含逗号或空格。HTTP 按已验证的 Key 隔离。本机免密请求共享本机身份。产品应分配用户之间不会重复的会话 ID。
+- 同一会话在 `auto` 和 `auto-local` 下分别选路。固定 `服务商/模型ID` 不切换，也不会覆盖原有自动路由。插件收到按产品、会话、来源区分的稳定别名，详见[插件会话标识](magpie-compatibility.md#会话标识)。
+- 未提供标识时不猜测会话。网关按原顺序选路，不保存聊天内容。内存中只存会话摘要、成功模型和到期时间。重启清空绑定。多进程部署需要将同一会话的请求交给同一实例。
+
+## 配置
+
+自定义 JSON 用顶层 `routing` 对象。使用默认预设时，可在 `.env` 设置对应环境变量。两种配置方式选一种。
+
+| JSON 字段 | 环境变量 | 默认值和含义 |
+| --- | --- | --- |
+| `affinity` | `TFM_AFFINITY` | `session` 沿用上次成功来源。`turn` 在最后一条消息是工具结果时沿用，用户再次发言后按优先级重选。`off` 每次重新选路 |
+| `sessionTtlMs` | `TFM_SESSION_TTL_MS` | 3600000，每次成功续期，默认空闲 60 分钟后过期 |
+| `maxSessions` | `TFM_MAX_SESSIONS` | 4096，超出时先淘汰最早成功的绑定 |
+| `waitMs` | `TFM_ROUTE_WAIT_MS` | 1200，单个请求等待已绑定来源的累计毫秒预算。0 表示不等 |
+| `maxTotalAttempts` | `TFM_MAX_TOTAL_ATTEMPTS` | 未设置时，带会话的请求最多实际尝试 2 次，无会话保持原规则。显式设置为 1 到 100 时对两类请求均生效 |
+
+## 什么情况下换源
+
+1. **筛选**。只从宿主允许的免费候选中选。工具定义、历史工具调用及结果、图片和 JSON 输出都会触发能力检查。已知不支持的模型会被跳过，未声明能力的模型仍可能入选。仅本机模式不会自动转云端。有外部副作用的任务插件需要指定完整 ID。
+2. **排序**。首次按 `auto` 列表或来源优先级选择。会话保持生效时优先沿用可用的成功来源。需要换源时优先同模型 ID 的独立额度组，再按配置顺序选其他兼容模型。不会为了选路额外请求模型生成摘要或并行发送历史。
+3. **等待和切换**。已绑定的来源并发暂满、处在短暂冷却中，或返回了明确而很短的 429 `Retry-After`，在等待预算和总时限内短等。对短限流最多原地再发一次。402、明确额度耗尽或者较长限流直接跳过整个 `quotaGroup`。连续耗尽且没有重置提示时延长冷却。已知本地日、月预算耗尽时按配置时区恢复。
+4. **保护上下文**。每次上游尝试复用同一份规范化请求，保留消息和工具配对。遇到带签名、加密等供应商专属历史时，需要显式指定原来源。自动路由无法确认并发请求中哪一条生成了这些状态。普通参数错误、策略拒绝和用户取消不换源。流式首个有效事件之后中断只报告错误，不拼接另一模型的回答。
+5. **确认成功**。正常完成的文本或完整工具调用才能更新绑定。空回答、截断、拒绝、残缺工具参数、取消和断流不能覆盖上一次成功记录。迟到的旧请求不能覆盖并发的新成功记录。
+
+[请求预算](../src/quota.js)按每次实际尝试预扣。跳过冷却或预算已空的候选不消耗发送次数。普通错误仍受 `maxAttempts` 限制，额度拒绝计入 `maxTotalAttempts`。默认两次可能在第三个来源仍可用时返回错误。上限只统计 TFM 对上游或插件的调用，第三方插件内部重试及产品再次请求另计。避免多层重复重试。
+
+## 如何验证消耗
+
+假设同一会话有六轮，每轮相隔 60 秒。首选 A 在第 2、4、6 轮返回 429，要求等待 30 秒。B 一直可用。每次都附带相同规则下的完整历史。
+
+| 策略 | 六轮最终回答者 | 发往上游的请求 | 回答者变更 |
+| --- | --- | ---: | ---: |
+| 每轮都从 A 开始 | A → B → A → B → A → B | 9 | 5 |
+| 优先用上次成功的来源 | A → B → B → B → B → B | 7 | 1 |
+
+[六轮回归测试](../test/routing-policy.test.js)使用真实网关和模拟上游，缩短冷却时间来复现上表。测试只验证重发和切换次数，不代表真实 token 节省比例。
+
+重复请求会重发输入。切换模型、服务商或账号还可能让上一轮的提示词缓存失效。一次 429 有可能在推理前就被拒绝，同一模型也未必命中缓存。**不能从切换次数推算 token 翻倍。** 保持稳定的系统指令、工具定义和历史前缀，把每轮变化的内容放在后面。参考 [OpenRouter 的提供商选择和提示词缓存](https://openrouter.ai/docs/guides/best-practices/prompt-caching)及[提示词前缀复用原理](https://platform.openai.com/docs/guides/prompt-caching)。
+
+从响应的 `X-Gateway-Attempts` 查看尝试次数，从成功响应的 `X-Gateway-Provider` 和 `X-Gateway-Model` 查看来源。开启 `GATEWAY_LOG_REQUESTS=1` 后，用 `requestID` 关联一次请求的多次尝试。完成事件的 `usage` 只记录上游报告的数字，包括输入、输出、缓存读取和写入。未报告的统计项不能按零计算。
+
+[会话隔离与流式测试](../test/affinity.test.js)和[额度切换测试](../test/rotation.test.js)覆盖绑定、取消、过期和并发。当前没有精确预估所有模型上下文窗口，也没有跨账号搬迁供应商缓存。超长历史由调用方控制，网关不会自行删除消息。产品级权限、跨进程共享会话和汇总报表仍待实现。
+
+## 开源做法的区别
+
+- **Magpie** 将[候选排序和会话保持](https://usemagpie.ai/docs/start#routing)分开。普通组可选择按会话保持，`drain` 则按账号用尽再换。对明确的应急备用，[回切测试](https://github.com/yetone/magpie/blob/36f6f507ae873249e3bde3d482147e6a5dc80e01/internal/gateway/affinity_fallback_test.go#L40-L105)验证同轮工具结果留在备用，下一轮优先恢复主模型。TFM 采用这个区分，普通免费池优先保持会话。
+- **New API** 可按[亲和规则](https://github.com/QuantumNous/new-api/blob/eb34206a16231ab7ba2ad86c1f9390fd446b0ead/setting/operation_setting/channel_affinity_setting.go#L117-L155)绑定渠道。在规则允许重试、成功后切换开启时，[成功的渠道会写回绑定](https://github.com/QuantumNous/new-api/blob/eb34206a16231ab7ba2ad86c1f9390fd446b0ead/service/channel_affinity.go#L730-L759)。[严格规则](https://github.com/QuantumNous/new-api/blob/eb34206a16231ab7ba2ad86c1f9390fd446b0ead/service/request_policy.go#L168-L184)会限制失败重试。
+- [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/portable-handoffs.md) 和 [Orca](https://github.com/stablyai/orca/blob/v1.4.308/src/main/native-chat/agent-session-wire/operations/structured-agent-session-provider-handoff.ts#L253-L322)处理应用侧的历史和任务交接。首期 TFM 由产品提供必要上下文，避免为了路由本身额外调用模型做摘要。

@@ -1,0 +1,66 @@
+import { randomBytes } from 'node:crypto';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
+import * as util from 'node:util';
+import { createGateway } from './gateway.js';
+import { serverAddress } from './server.js';
+
+export async function initCLI() {
+  const sample = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
+  const key = randomBytes(32).toString('hex');
+  const contents = sample
+    .replace(/^#?[ \t]*GATEWAY_LOCAL_NO_KEY=.*$/m, 'GATEWAY_LOCAL_NO_KEY=0')
+    .replace(/^#?[ \t]*GATEWAY_API_KEY=.*$/m, 'GATEWAY_API_KEY=' + key);
+  if (!contents.includes('GATEWAY_API_KEY=' + key) || !/^GATEWAY_LOCAL_NO_KEY=0$/m.test(contents)) {
+    throw new Error('.env.example 缺少网关鉴权设置');
+  }
+  try {
+    await writeFile('.env', contents, { flag: 'wx', mode: 0o600 });
+    console.log('已创建 .env 并生成网关访问密钥。按需配置模型来源后执行 tfm start。');
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    console.log('.env 已存在，保留原文件。');
+  }
+}
+
+// Never execute the file, expand shell expressions, or change the host process environment.
+export async function cliEnv() {
+  let info;
+  try { info = await lstat('.env'); } catch (error) {
+    if (error.code === 'ENOENT') return process.env;
+    throw error;
+  }
+  if (!info.isFile()) throw new Error('.env 必须是普通文件');
+  const text = await readFile('.env', 'utf8');
+  return { ...util.parseEnv(text), ...process.env };
+}
+
+export async function showStatus(config, env) {
+  const { host, port } = serverAddress(config, env);
+  const local = host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '::1' : host;
+  if (!['127.0.0.1', '::1'].includes(local)) throw new Error('status 仅检查本机回环地址');
+  if (!port) throw new Error('请通过 PORT 指定网关启动时分配的实际端口');
+  const origin = `http://${local === '::1' ? '[::1]' : local}:${port}`;
+  // /healthz is public. Never attach a gateway key, follow a redirect, or contact a model.
+  try {
+    const response = await fetch(origin + '/healthz', { redirect: 'error', signal: AbortSignal.timeout(3000) });
+    if (response.ok && (await response.json()).status === 'ok') {
+      console.log(JSON.stringify({ status: 'ok', baseURL: origin + '/v1' }));
+      return;
+    }
+  } catch { /* Avoid printing arbitrary data from another service on this port. */ }
+  throw new Error(`本机网关未就绪，请确认已运行 tfm start 并检查端口 ${port}`);
+}
+
+export async function showModels(config, env, catalog) {
+  const gateway = await createGateway(config, { env });
+  try {
+    const sources = gateway.sources();
+    const output = catalog ? sources.map((source) => ({
+      provider: source.provider, configured: !source.catalogOnly,
+      models: source.catalogModels ?? source.enabledModels, modelTypes: source.modelTypes, error: source.refreshError,
+    })) : { models: gateway.models(), sources };
+    console.log(JSON.stringify(output, null, 2));
+  } finally {
+    gateway.close();
+  }
+}
