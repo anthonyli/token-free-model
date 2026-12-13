@@ -1,0 +1,379 @@
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"go/version"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
+)
+
+const appName = "TFM"
+
+//go:embed ui
+var frontend embed.FS
+
+func main() {
+	web, err := fs.Sub(frontend, "ui")
+	if err != nil {
+		log.Fatal(err)
+	}
+	g := &Gateway{last: map[string]any{"status": "starting"}}
+	mygo.App.SetName(appName)
+	mygo.SetFrontend(web)
+	mygo.Bind(g)
+	ctx, cancel := context.WithCancel(context.Background())
+	var worker sync.WaitGroup
+	mygo.App.WhenReady(func() {
+		mygo.NewWindow(mygo.WindowOptions{Title: appName, URL: "/", Width: 960, Height: 690})
+		worker.Go(func() {
+			cmd, err := gatewayCommand(ctx)
+			if err == nil {
+				err = g.run(cmd)
+			}
+			if ctx.Err() == nil && g.Snapshot()["status"] != "error" {
+				g.publish(map[string]any{"status": "error", "message": err.Error()})
+			}
+		})
+	})
+	err = mygo.App.Run()
+	cancel()
+	worker.Wait()
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// Only exported methods are available to the embedded page.
+type Gateway struct {
+	mu    sync.Mutex
+	last  map[string]any
+	stdin io.Writer
+}
+
+func (g *Gateway) Snapshot() map[string]any {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.last // Read-only. Every update replaces the entire map.
+}
+
+func (g *Gateway) Refresh() error {
+	return g.send("refresh")
+}
+
+func (g *Gateway) SetKilo(enabled bool) error {
+	if g.Snapshot()["sessionKilo"] != true {
+		return errors.New("此来源由配置文件控制")
+	}
+	if enabled {
+		return g.send("kilo-on")
+	}
+	return g.send("kilo-off")
+}
+
+func (g *Gateway) SetLocalNoKey(enabled bool) error {
+	state := g.Snapshot()
+	if state["status"] != "ready" || state["canToggleLocalNoKey"] != true {
+		return errors.New("无法切换本机网关的密钥要求")
+	}
+	if enabled {
+		return g.send("local-no-key-on")
+	}
+	return g.send("local-no-key-off")
+}
+
+func (g *Gateway) send(command string) error {
+	g.mu.Lock()
+	w := g.stdin
+	g.mu.Unlock()
+	if w == nil {
+		return errors.New("网关尚未启动")
+	}
+	_, err := io.WriteString(w, command+"\n")
+	return err
+}
+
+func (g *Gateway) CopyBaseURL() error {
+	state := g.Snapshot()
+	address, _ := state["baseURL"].(string)
+	if state["status"] != "ready" || address == "" {
+		return errors.New("网关地址尚不可用")
+	}
+	return mygo.Clipboard.Write(transfer.TextData(address))
+}
+
+// Only import the loopback endpoint published by --desktop. The WebView
+// cannot supply a URL or a key, and only Magpie receives the deep link.
+func magpieImportURL(state map[string]any) (string, error) {
+	address, _ := state["baseURL"].(string)
+	u, err := url.Parse(address)
+	if state["status"] != "ready" || err != nil || address != "http://127.0.0.1:"+u.Port()+"/v1" {
+		return "", errors.New("本机网关地址尚不可用")
+	}
+	if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+		return "", errors.New("本机网关端口无效")
+	}
+	params := url.Values{
+		"name":   {appName},
+		"id":     {"tfm"},
+		"chat":   {address},
+		"models": {"auto"},
+	}
+	if state["localNoKey"] == true {
+		// Some clients require a non-empty field even on local-only gateways.
+		params.Set("key", "local")
+	}
+	return "magpie://import?" + strings.ReplaceAll(params.Encode(), "+", "%20"), nil
+}
+
+func (g *Gateway) AddToMagpie() error {
+	link, err := magpieImportURL(g.Snapshot())
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.yetone.magpie", link).Run(); err != nil {
+		return errors.New("未能打开 Magpie，请确认已安装或复制地址手动添加")
+	}
+	return nil
+}
+
+func (g *Gateway) publish(state map[string]any) {
+	g.mu.Lock()
+	g.last = state
+	g.mu.Unlock()
+}
+
+func (g *Gateway) run(cmd *exec.Cmd) error {
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	// Give the gateway time to drain requests on EOF, then stop a stuck process.
+	cmd.Cancel = in.Close
+	cmd.WaitDelay = 3 * time.Second
+	if err := cmd.Start(); err != nil {
+		return errors.New("无法启动网关，请检查 Node.js 或 Bun")
+	}
+	g.mu.Lock()
+	g.stdin = in
+	g.mu.Unlock()
+	scanner := bufio.NewScanner(out)
+	scanner.Buffer(nil, 8<<20)
+	for scanner.Scan() {
+		var state map[string]any
+		if json.Unmarshal(scanner.Bytes(), &state) == nil && (state["status"] == "ready" || state["status"] == "error") {
+			g.publish(state)
+		}
+	}
+	g.mu.Lock()
+	g.stdin = nil
+	g.mu.Unlock()
+	if scanner.Err() != nil {
+		_ = cmd.Process.Kill()
+	}
+	_ = cmd.Wait()
+	return errors.New("网关已退出，请检查配置后重新打开应用")
+}
+
+func isRepository(root string) bool {
+	info, err := os.Stat(filepath.Join(root, "bin", "server.js"))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	body, err := os.ReadFile(filepath.Join(root, "package.json"))
+	var pkg struct{ Name string }
+	return err == nil && json.Unmarshal(body, &pkg) == nil && pkg.Name == "tfm"
+}
+
+// A bundle always runs its own code. Only the configuration directory varies.
+func directories(executable, cwd, home string) (root, work string, err error) {
+	dir := filepath.Dir(executable)
+	if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+		root = filepath.Join(dir, "..", "Resources", "gateway")
+		dist := filepath.Join(dir, "..", "..", "..")
+		if home == "" && filepath.Base(dist) == "dist" && isRepository(filepath.Dir(dist)) {
+			home = filepath.Dir(dist)
+		}
+		if home == "" {
+			base, err := os.UserConfigDir()
+			if err != nil {
+				return "", "", err
+			}
+			home = filepath.Join(base, appName)
+			// Reuse old settings in place without copying or merging credentials.
+			if _, err := os.Lstat(home); errors.Is(err, fs.ErrNotExist) {
+				legacy := filepath.Join(base, "Open Free LLM")
+				if info, err := os.Stat(legacy); err == nil && info.IsDir() {
+					home = legacy
+				}
+			}
+		}
+	} else {
+		root = cwd
+		if filepath.Base(root) == "desktop" {
+			root = filepath.Dir(root)
+		}
+		if home == "" {
+			home = root
+		}
+	}
+	if !isRepository(root) {
+		return "", "", errors.New("找不到 TFM 网关文件")
+	}
+	return root, home, nil
+}
+
+func gatewayDirectories() (string, string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", "", err
+	}
+	return directories(exe, cwd, cmp.Or(os.Getenv("TFM_HOME"), os.Getenv("OPEN_FREE_LLM_HOME")))
+}
+
+// Only these bundled documents can be read from the WebView. The working
+// directory can hold private configuration and is never a fallback.
+func (g *Gateway) ReadDocument(kind string) (string, error) {
+	var name string
+	switch kind {
+	case "privacy":
+		name = "PRIVACY.md"
+	case "license":
+		name = "LICENSE"
+	case "thirdParty":
+		name = "THIRD_PARTY_NOTICES"
+	default:
+		return "", errors.New("未知文档")
+	}
+	unavailable := errors.New("无法读取应用内的文档")
+	root, _, err := gatewayDirectories()
+	if err != nil {
+		return "", unavailable
+	}
+	info, err := os.Lstat(filepath.Join(root, name))
+	if err != nil || !info.Mode().IsRegular() {
+		return "", unavailable
+	}
+	file, err := os.OpenInRoot(root, name)
+	if err != nil {
+		return "", unavailable
+	}
+	defer file.Close()
+	if opened, err := file.Stat(); err != nil || !os.SameFile(info, opened) {
+		return "", unavailable
+	}
+	body, err := io.ReadAll(file)
+	if err != nil {
+		return "", unavailable
+	}
+	return string(body), nil
+}
+
+func gatewayCommand(ctx context.Context) (*exec.Cmd, error) {
+	root, work, err := gatewayDirectories()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(work, 0700); err != nil {
+		return nil, err
+	}
+	script := filepath.Join(root, "bin", "server.js")
+	for _, name := range []string{"node", "bun"} {
+		path, _ := exec.LookPath(name)
+		user, _ := os.UserHomeDir()
+		candidates := []string{path, "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name}
+		if name == "bun" && user != "" {
+			candidates = append(candidates, filepath.Join(user, ".bun/bin/bun"))
+		}
+		for _, binary := range candidates {
+			if !filepath.IsAbs(binary) {
+				continue
+			}
+			check, cancel := context.WithTimeout(ctx, 2*time.Second)
+			output, err := exec.CommandContext(check, binary, "--version").Output()
+			cancel()
+			if err != nil || !supported(name, string(output)) {
+				continue
+			}
+			args := []string{"--env-file-if-exists=.env"}
+			if name == "bun" {
+				args = []string{"--no-install", "--no-env-file"}
+				if _, err := os.Stat(filepath.Join(work, ".env")); err == nil {
+					args[1] = "--env-file=.env"
+				}
+			}
+			cmd := exec.CommandContext(ctx, binary, append(args, script, "--desktop")...)
+			cmd.Dir = work
+			cmd.Env = append(cmd.Environ(), proxyEnv(ctx)...)
+			return cmd, nil
+		}
+	}
+	return nil, errors.New("请安装 Node.js 22.15+ 或 Bun 1.4.5+，然后重新打开应用")
+}
+
+func supported(name, output string) bool {
+	minimum := "go22.15.0"
+	if name == "bun" {
+		minimum = "go1.4.5"
+	}
+	return version.Compare("go"+strings.TrimPrefix(strings.TrimSpace(output), "v"), minimum) >= 0
+}
+
+func proxyEnv(ctx context.Context) []string {
+	skip := strings.Trim(os.Getenv("NO_PROXY")+","+os.Getenv("no_proxy"), ",")
+	skip = strings.TrimPrefix(skip+",127.0.0.1,localhost,::1", ",")
+	env := []string{"NODE_USE_ENV_PROXY=1", "NO_PROXY=" + skip, "no_proxy=" + skip}
+	if runtime.GOOS == "darwin" && os.Getenv("HTTPS_PROXY") == "" && os.Getenv("https_proxy") == "" {
+		check, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(check, "/usr/sbin/scutil", "--proxy").Output(); err == nil {
+			if proxy := parseProxy(string(out)); proxy != "" {
+				env = append(env, "HTTPS_PROXY="+proxy)
+			}
+		}
+	}
+	return env
+}
+
+func parseProxy(output string) string {
+	fields := make(map[string]string)
+	for line := range strings.SplitSeq(output, "\n") {
+		key, value, _ := strings.Cut(line, " : ")
+		fields[strings.TrimSpace(key)] = strings.TrimSpace(value)
+	}
+	host := strings.Trim(fields["HTTPSProxy"], "[]")
+	port, err := strconv.Atoi(fields["HTTPSPort"])
+	if fields["HTTPSEnable"] != "1" || err != nil || port < 1 || port > 65535 || host == "" || strings.ContainsAny(host, "/@?# \t") {
+		return ""
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port))
+}

@@ -1,0 +1,22 @@
+{
+  "name": "opencode-tfm-auth",
+  "version": "0.0.1",
+  "license": "Apache-2.0",
+  "private": true,
+  "repository": { "type": "git", "url": "git+https://github.com/anthonyli/opencode-tfm-auth.git" },
+  "homepage": "https://github.com/anthonyli/opencode-tfm-auth#readme",
+  "bugs": { "url": "https://github.com/anthonyli/opencode-tfm-auth/issues" },
+  "description": "TFM (Token Free Model) for Magpie. Connect local models and authorized free tiers with automatic quota failover.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "files": ["index.mjs", "README.md", "LICENSE", "PRIVACY.md"],
+  "keywords": ["opencode", "opencode-plugin", "auth", "provider", "magpie-plugin", "tfm"],
+  "magpie": {
+    "name": "TFM",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgYXJpYS1oaWRkZW49InRydWUiPjxyZWN0IHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgcng9IjkiIGZpbGw9IiMwNzViNDYiIHN0cm9rZT0ibm9uZSIvPjxwYXRoIGQ9Ik04IDEwaDE2TTE2IDEwdjEzIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjIuNiIvPjxjaXJjbGUgY3g9IjI0IiBjeT0iMTAiIHI9IjIuOCIgZmlsbD0iI2EwZmJiZSIgc3Ryb2tlPSJub25lIi8+PC9zdmc+"
+  }
+}

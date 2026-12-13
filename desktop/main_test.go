@@ -1,0 +1,260 @@
+package main
+
+import (
+	"context"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMagpieImportURL(t *testing.T) {
+	state := map[string]any{"status": "ready", "baseURL": "http://127.0.0.1:41001/v1"}
+	for _, noKey := range []any{false, true, nil, "true"} {
+		state["localNoKey"] = noKey
+		link, err := magpieImportURL(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(link)
+		if err != nil || u.Scheme != "magpie" || u.Host != "import" || u.Path != "" || u.Fragment != "" {
+			t.Fatal("invalid Magpie link")
+		}
+		q := u.Query()
+		if q.Get("name") != "TFM" || q.Get("id") != "tfm" || q.Get("chat") != state["baseURL"] || q.Get("models") != "auto" {
+			t.Fatal("incorrect provider settings")
+		}
+		if noKey == true {
+			if len(q) != 5 || q.Get("key") != "local" {
+				t.Fatal("expected only a local placeholder")
+			}
+		} else if len(q) != 4 || q.Has("key") {
+			t.Fatal("authenticated mode must not include key in URL")
+		}
+	}
+	for _, address := range []string{
+		"", "file:///tmp/test", "http://127.0.0.1/v1", "http://127.0.0.1:0/v1", "http://127.0.0.1:65536/v1",
+		"http://127.0.0.1:3426/v1?key=local", "http://127.0.0.1:3426/v1#x", "http://user@127.0.0.1:3426/v1",
+		"http://127.0.0.1:3426@elsewhere.invalid:443/v1", "http://0.0.0.0:3426/v1", "http://127.0.0.1:3426/other",
+	} {
+		state["baseURL"] = address
+		if _, err := magpieImportURL(state); err == nil {
+			t.Fatalf("accepted %q", address)
+		}
+	}
+}
+
+func TestLocalNoKeyRequiresPermission(t *testing.T) {
+	var commands strings.Builder
+	g := &Gateway{stdin: &commands}
+	if g.SetLocalNoKey(true) == nil || g.AddToMagpie() == nil {
+		t.Fatal("controls should be unavailable before startup")
+	}
+	g.publish(map[string]any{"status": "ready", "canToggleLocalNoKey": false})
+	if g.SetLocalNoKey(true) == nil || commands.Len() != 0 {
+		t.Fatal("forced auth mode should reject changes")
+	}
+	g.publish(map[string]any{"status": "ready", "canToggleLocalNoKey": true})
+	if g.SetLocalNoKey(true) != nil || g.SetLocalNoKey(false) != nil ||
+		commands.String() != "local-no-key-on\nlocal-no-key-off\n" {
+		t.Fatal("incorrect local mode commands")
+	}
+}
+
+func fixture(t *testing.T, root, script string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"tfm"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin/server.js"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadDocument(t *testing.T) {
+	repo, work := t.TempDir(), t.TempDir()
+	fixture(t, repo, "")
+	t.Chdir(repo)
+	t.Setenv("TFM_HOME", work)
+	var gateway Gateway
+	write := func(dir, name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func(kind string) {
+		t.Helper()
+		content, err := gateway.ReadDocument(kind)
+		if err == nil || content != "" {
+			t.Fatalf("unexpected document access via %q", kind)
+		}
+	}
+	for key, file := range map[string]string{
+		"privacy": "PRIVACY.md", "license": "LICENSE", "thirdParty": "THIRD_PARTY_NOTICES",
+	} {
+		write(work, file, "private configuration directory")
+		reject(key)
+		expected := "文档 " + file + "\n"
+		write(repo, file, expected)
+		if actual, err := gateway.ReadDocument(key); err != nil || actual != expected {
+			t.Fatalf("failed to read bundled %s: %v", file, err)
+		}
+		reject(file)
+	}
+	write(repo, "other.txt", "not a document")
+	for _, key := range []string{"", "PRIVACY", "license ", "other.txt", "bin/server.js", "package.json",
+		"../LICENSE", "privacy/../../other.txt", "./PRIVACY.md", filepath.Join(repo, "other.txt")} {
+		reject(key)
+	}
+	for _, path := range []string{"other.txt", filepath.Join(work, "LICENSE")} {
+		if err := os.Remove(filepath.Join(repo, "LICENSE")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(repo, "LICENSE")); err != nil {
+			t.Fatal(err)
+		}
+		reject("license")
+	}
+}
+
+func TestDirectories(t *testing.T) {
+	repo := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AppData", t.TempDir())
+	contents := filepath.Join(repo, "dist", appName+".app", "Contents")
+	exe := filepath.Join(contents, "MacOS", appName)
+	gateway := filepath.Join(contents, "Resources/gateway")
+	fixture(t, gateway, "")
+	check := func(binary, cwd, home, code, config string) {
+		t.Helper()
+		root, work, err := directories(binary, cwd, home)
+		if err != nil || root != code || work != config {
+			t.Fatalf("paths = %q, %q, %v; want %q, %q", root, work, err, code, config)
+		}
+	}
+	user, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, legacy := filepath.Join(user, "TFM"), filepath.Join(user, "Open Free LLM")
+	check(exe, "/", "", gateway, current)
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(exe, "/", "", gateway, legacy)
+	check(exe, "/", "/my/config", gateway, "/my/config")
+	if err := os.MkdirAll(current, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(exe, "/", "", gateway, current)
+	fixture(t, repo, "")
+	check(exe, "/", "", gateway, repo)
+	check(exe, "/", "/my/config", gateway, "/my/config")
+	check("/tmp/server", filepath.Join(repo, "desktop"), "", repo, repo)
+	check("/tmp/server", repo, "/my/config", repo, "/my/config")
+	if err := os.WriteFile(filepath.Join(repo, "package.json"), []byte(`{"name":"other"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(exe, repo, "", gateway, current)
+}
+
+func TestLegacyHome(t *testing.T) {
+	repo, legacy, current := t.TempDir(), t.TempDir(), t.TempDir()
+	fixture(t, repo, "")
+	t.Chdir(repo)
+	t.Setenv("OPEN_FREE_LLM_HOME", legacy)
+	t.Setenv("TFM_HOME", "")
+	if _, work, err := gatewayDirectories(); err != nil || work != legacy {
+		t.Fatalf("legacy home = %q, %v", work, err)
+	}
+	t.Setenv("TFM_HOME", current)
+	if _, work, err := gatewayDirectories(); err != nil || work != current {
+		t.Fatalf("TFM home = %q, %v", work, err)
+	}
+}
+
+func TestRuntimeAndProxies(t *testing.T) {
+	if !supported("node", "v22.15.0\n") || supported("node", "v22.14.1") || !supported("bun", "1.4.5") || supported("bun", "1.4.4") {
+		t.Fatal("incorrect minimum runtime")
+	}
+	const config = "  HTTPSProxy : 127.0.0.1\n  HTTPSPort : 7897\n"
+	if parseProxy(config+"  HTTPSEnable : 1\n") != "http://127.0.0.1:7897" || parseProxy(config+"  HTTPSEnable : 0\n") != "" {
+		t.Fatal("incorrect system proxy")
+	}
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid")
+	t.Setenv("no_proxy", "")
+	t.Setenv("NO_PROXY", "private.invalid")
+	env := proxyEnv(t.Context())
+	if !slices.Contains(env, "NO_PROXY=private.invalid,127.0.0.1,localhost,::1") || !slices.Contains(env, "NODE_USE_ENV_PROXY=1") {
+		t.Fatal("loopback addresses must bypass proxy")
+	}
+}
+
+func TestGatewayPipe(t *testing.T) {
+	// The fixture never opens a network socket and runs only in a temporary folder.
+	repo, work := t.TempDir(), t.TempDir()
+	fixture(t, repo, `
+const send = (state) => console.log(JSON.stringify(state));
+send({status:"ready", flag:process.argv[2], fromFile:process.env.TEST_DESKTOP_FILE});
+console.log('ignore this');
+send({status:200, message:"not a snapshot"});
+process.stdin.on('data', (data) => send({status:"ready", command:data.toString()}));
+process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
+`)
+	t.Chdir(repo)
+	t.Setenv("TFM_HOME", work)
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid")
+	if err := os.WriteFile(filepath.Join(work, ".env"), []byte("TEST_DESKTOP_FILE=loaded\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd, err := gatewayCommand(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g Gateway
+	if g.CopyBaseURL() == nil || g.Refresh() == nil {
+		t.Fatal("commands should be unavailable before startup")
+	}
+	done := make(chan error, 1)
+	go func() { done <- g.run(cmd) }()
+	wait := func(key, expected string) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for g.Snapshot()[key] != expected {
+			select {
+			case err := <-done:
+				t.Fatal(err)
+			case <-timeout:
+				t.Fatalf("timed out waiting for %s", key)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	wait("flag", "--desktop")
+	if g.Snapshot()["fromFile"] != "loaded" {
+		t.Fatal("failed to load .env from TFM_HOME")
+	}
+	if err := g.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	wait("command", "refresh\n")
+	cancel()
+	select {
+	case <-done:
+		if g.Snapshot()["message"] != "got EOF" || g.Refresh() == nil {
+			t.Fatal("gateway should exit on EOF")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not shut down")
+	}
+}

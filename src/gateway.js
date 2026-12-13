@@ -1,0 +1,554 @@
+import { randomUUID } from 'node:crypto';
+import { normalizeConfig } from './config.js';
+import { discoverModels } from './catalog.js';
+import { classifyModel, isChatModel } from './modalities.js';
+import { QuotaStore } from './quota.js';
+import { PluginHost, pluginModel } from './plugin-host.js';
+import { GatewayError, invalid } from './errors.js';
+import { parseSSE } from './sse.js';
+import { normalizeRequest, convertResponse, convertStream } from './protocols.js';
+
+const transientStatuses = new Set([401, 402, 403, 404, 408, 429]);
+const quotaCodes = new Set(['insufficient_quota', 'quota_exceeded', 'quota_exhausted', 'insufficient_balance', 'insufficient_credits', 'credit_exhausted', 'resource_exhausted', 'billing_hard_limit_reached', 'free_quota_exceeded', 'setlimitexceeded']);
+const policyCodes = new Set(['content_filter', 'content_policy_violation', 'policy_violation', 'safety_violation']);
+
+function errorStatus(value) {
+  const status = Number(value);
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502;
+}
+
+function retryAfter(header, fallback) {
+  if (!header) return fallback;
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 24 * 60 * 60 * 1000) : fallback;
+}
+
+function auth(provider) {
+  return provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {};
+}
+
+async function readJSON(response, limit) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new GatewayError('上游返回空响应', { status: 502, code: 'invalid_upstream_response', retryable: true });
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new GatewayError('上游响应超过大小限制', { status: 502, code: 'upstream_response_too_large', retryable: true });
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    if (error instanceof GatewayError || error.name === 'AbortError') throw error;
+    throw new GatewayError('上游返回无效 JSON', { status: 502, code: 'invalid_upstream_response', retryable: true, cause: error });
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function upstreamError(provider, status, payload, header, cooldownMs) {
+  const info = payload?.error ?? {};
+  const codes = [info.code, info.type, info.status].filter((c) => typeof c === 'string').map((c) => c.toLowerCase());
+  const quota = status === 402 || info.code === 402 || codes.some((c) => quotaCodes.has(c));
+  const limited = status === 429 || info.code === 429 || codes.includes('rate_limit_exceeded');
+  const policy = codes.some((c) => policyCodes.has(c));
+  const retryable = !policy && (transientStatuses.has(status) || status >= 500 || quota || limited);
+  let detail = !provider.plugin && !codes.includes('setlimitexceeded') && typeof info.message === 'string' ? info.message : '';
+  if (provider.apiKey) detail = detail.replaceAll(provider.apiKey, '[已隐藏]');
+  detail = detail.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[已隐藏]').replace(/Bearer\s+\S+/gi, 'Bearer [已隐藏]').slice(0, 300);
+  const error = new GatewayError(`服务商 ${provider.id} 返回 HTTP ${status}${detail ? `：${detail}` : ''}`, {
+    status: status === 401 || (status === 403 && !policy) ? 502 : status,
+    code: quota ? 'upstream_quota_exhausted' : limited ? 'upstream_rate_limited' : 'upstream_error',
+    retryable,
+    retryAfterMs: retryable ? retryAfter(header, quota ? Math.max(cooldownMs, 60_000) : cooldownMs) : 0,
+  });
+  error.upstreamStatus = status;
+  return error;
+}
+
+function quotaFailure(error) {
+  return error.code === 'upstream_quota_exhausted' || error.code === 'upstream_rate_limited';
+}
+
+function automatic(model) {
+  return model === 'auto' || model === 'auto-local';
+}
+
+function requirements(body) {
+  const parts = body.messages.flatMap((m) => Array.isArray(m.content) ? m.content : []);
+  return {
+    tools: Boolean(body.tools?.length),
+    vision: parts.some((p) => p.type === 'image_url'),
+    json: Boolean(body.response_format && body.response_format.type !== 'text'),
+  };
+}
+
+function meaningful(chunk) {
+  return chunk.choices?.some((choice) => {
+    const d = choice.delta ?? {};
+    return Boolean(d.content || d.reasoning_content || d.refusal || d.tool_calls?.length || choice.finish_reason);
+  });
+}
+
+function cancelOnClose(iterator, cancel) {
+  // 未启动的异步生成器执行 return() 不会进入 finally。
+  return {
+    next(value) { return iterator.next(value); },
+    async return(value) { cancel(); return iterator.return ? iterator.return(value) : { value, done: true }; },
+    async throw(error) { cancel(); if (iterator.throw) return iterator.throw(error); throw error; },
+    cancel,
+    [Symbol.asyncIterator]() { return this; },
+  };
+}
+
+async function* chatChunks(response, provider, config) {
+  let finished = false;
+  for await (const frame of parseSSE(response.body, { maxEventBytes: Math.min(config.maxResponseBytes, 1024 * 1024) })) {
+    if (frame.data.trim() === '[DONE]') {
+      finished = true;
+      break;
+    }
+    let chunk;
+    try { chunk = JSON.parse(frame.data); } catch {
+      throw new GatewayError('上游返回无效的流式 JSON', { status: 502, code: 'invalid_upstream_response', retryable: true });
+    }
+    if (chunk.error) throw upstreamError(provider, errorStatus(chunk.error.status), chunk, response.headers.get('retry-after'), config.cooldownMs);
+    if (!Array.isArray(chunk.choices)) {
+      throw new GatewayError('上游流式响应缺少 choices', { status: 502, code: 'invalid_upstream_response', retryable: true });
+    }
+    if (chunk.choices.some((c) => c.finish_reason)) finished = true;
+    yield chunk;
+  }
+  if (!finished) throw new GatewayError('上游流式回答意外中断', { status: 502, code: 'upstream_stream_interrupted', retryable: true });
+}
+
+export class Gateway {
+  constructor(input, { fetch: fetchImpl = globalThis.fetch, env = process.env, onEvent } = {}) {
+    this.config = normalizeConfig(input, env);
+    this.quotas = new QuotaStore(this.config.quotaFile);
+    this.fetch = fetchImpl;
+    this.onEvent = onEvent;
+    this.entries = new Map();
+    this.states = new Map();
+    this.plugins = new Map();
+    this.cooldowns = new Map();
+    this.modelCooldowns = new Map();
+    this.activeRequests = new Set();
+    this.refreshing = null;
+    this.closed = false;
+    for (const p of this.config.providers) {
+      if (p.plugin) this.plugins.set(p.id, new PluginHost(this.config.pluginDir, p));
+      const state = { active: 0, requests: [], models: [], modelTypes: [], eligible: [], lastRefreshError: null };
+      this.states.set(p.id, state);
+      if (!p.discover) {
+        state.modelTypes = p.models.map((m) => ({ id: m.id, ...classifyModel(m, { chat: true }) }));
+        this.setModels(p, p.models.filter((m, i) => isChatModel(m, state.modelTypes[i], { chat: true })));
+      }
+    }
+  }
+
+  setModels(provider, models) {
+    const state = this.states.get(provider.id);
+    state.eligible = models;
+    const types = new Map(state.modelTypes.map((m) => [m.id, m]));
+    for (const [key, value] of this.entries) if (value.provider.id === provider.id) this.entries.delete(key);
+    if (provider.catalogOnly) return;
+    for (const model of models) {
+      const entry = { ...model, types: types.get(model.id), provider, publicID: `${provider.id}/${model.id}` };
+      this.entries.set(entry.publicID, entry);
+    }
+  }
+
+  setCatalogOnly(providerID, catalogOnly) {
+    const provider = this.config.providers.find((p) => p.id === providerID);
+    if (!provider || typeof catalogOnly !== 'boolean') throw invalid('无效的来源或目录模式');
+    provider.catalogOnly = catalogOnly;
+    this.setModels(provider, this.states.get(providerID).eligible);
+  }
+
+  emit(event) {
+    try { Promise.resolve(this.onEvent?.(event)).catch(() => {}); } catch {}
+  }
+
+  async refreshModels() {
+    if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
+    if (this.refreshing) return this.refreshing;
+    this.refreshing = Promise.all(this.config.providers.map(async (provider) => {
+      const state = this.states.get(provider.id);
+      if (!provider.discover) return { provider: provider.id, ok: true, count: provider.models.length };
+      try {
+        const signal = AbortSignal.timeout(this.config.modelListTimeoutMs);
+        if (provider.plugin) {
+          const rows = await this.plugins.get(provider.id).catalog(signal);
+          state.models = rows.map((row) => row.id);
+          state.modelTypes = rows.map(({ id, inputs, outputs }) => ({ id, inputs, outputs }));
+          const byId = new Map(rows.map((row) => [row.id, row]));
+          const ordered = provider.models.length ? provider.models.map((m) => byId.get(m.id)).filter(Boolean) : rows;
+          const models = ordered.map((row) => pluginModel(provider, row)).filter(Boolean);
+          this.setModels(provider, models);
+          state.lastRefreshError = null;
+          return { provider: provider.id, ok: true, count: rows.length };
+        }
+        const getJSON = async (url, body) => {
+          const response = await this.fetch(url, {
+            method: body ? 'POST' : 'GET',
+            headers: { Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }), ...auth(provider) },
+            body: body && JSON.stringify(body),
+            redirect: 'error',
+            signal,
+          });
+          if (!response.ok) {
+            await response.body?.cancel();
+            throw new Error(`HTTP ${response.status}`);
+          }
+          return readJSON(response, this.config.maxResponseBytes);
+        };
+        const { ids, models, modelTypes } = await discoverModels(provider, getJSON);
+        state.models = ids;
+        state.modelTypes = modelTypes;
+        state.lastRefreshError = null;
+        this.setModels(provider, models);
+        return { provider: provider.id, ok: true, count: ids.length };
+      } catch (error) {
+        const retain = provider.kind === 'openai' && provider.loopback;
+        if (!retain) this.setModels(provider, []);
+        const reason = /^HTTP \d{3}$/.test(error.message) ? error.message : error.name === 'TimeoutError' ? '超时'
+          : provider.plugin ? '请检查插件安装、运行环境或授权' : '服务不可用';
+        state.lastRefreshError = `模型目录刷新失败（${reason}），${retain ? '保留上次目录' : '暂停使用'}`;
+        return { provider: provider.id, ok: false, count: state.models.length, error: state.lastRefreshError };
+      }
+    })).finally(() => { this.refreshing = null; this.emit({ type: 'refreshed' }); });
+    return this.refreshing;
+  }
+
+  orderedEntries() {
+    // Concurrent discovery may finish in any order. Preserve configured order
+    // across refreshes, including providers with the same priority.
+    const order = new Map(this.config.providers.map((p, i) => [p.id, i]));
+    return [...this.entries.values()].sort((a, b) => order.get(a.provider.id) - order.get(b.provider.id));
+  }
+
+  models() {
+    return {
+      object: 'list',
+      data: [
+        { id: 'auto', object: 'model', created: 0, owned_by: 'gateway', input_modalities: ['text'], output_modalities: ['text'] },
+        ...(this.config.providers.some((p) => p.local) ? [{ id: 'auto-local', object: 'model', created: 0, owned_by: 'gateway', input_modalities: ['text'], output_modalities: ['text'] }] : []),
+        ...this.orderedEntries().filter((e) => e.free).map((e) => ({
+          id: e.publicID, object: 'model', created: 0, owned_by: e.provider.id, capabilities: { ...e.capabilities },
+          input_modalities: [...e.types.inputs], output_modalities: [...e.types.outputs],
+        })),
+      ],
+    };
+  }
+
+  sources() {
+    return this.config.providers.map((p) => ({
+      provider: p.id,
+      kind: p.kind,
+      plugin: p.plugin && { package: p.plugin.package, provider: p.plugin.provider, mode: p.plugin.mode },
+      catalogOnly: p.catalogOnly,
+      catalogModels: p.catalogOnly ? this.states.get(p.id).eligible.filter((m) => m.free).map((m) => m.id) : undefined,
+      enabledModels: p.catalogOnly ? [] : this.states.get(p.id).eligible.filter((m) => m.free).map((m) => m.id),
+      quotaGroup: p.quotaGroup,
+      quota: p.quota && this.quotas.status(p.quotaGroup, p.quota),
+      discoveredModels: [...this.states.get(p.id).models],
+      modelTypes: this.states.get(p.id).modelTypes.map(({ id, inputs, outputs }) => ({ id, inputs: [...inputs], outputs: [...outputs] })),
+      refreshError: this.states.get(p.id).lastRefreshError,
+      cooldownUntil: this.cooldowns.get(p.quotaGroup) ?? null,
+    }));
+  }
+
+  candidates(body) {
+    const asked = body.model;
+    if (typeof asked !== 'string' || !asked.trim()) throw invalid('model 必须是 auto 或具体模型 id');
+    let entries;
+    if (automatic(asked)) {
+      entries = this.config.auto
+        ? this.config.auto.map((id) => this.entries.get(id)).filter(Boolean)
+        : this.orderedEntries();
+      if (asked === 'auto-local') entries = entries.filter((entry) => entry.provider.local);
+      entries = entries.filter((entry) => entry.provider.plugin?.mode !== 'task');
+    } else {
+      let entry = this.entries.get(asked);
+      if (!entry) {
+        const matches = [...this.entries.values()].filter((e) => e.id === asked);
+        if (matches.length > 1) throw invalid('模型名不唯一，请使用 服务商/模型ID');
+        entry = matches[0];
+      }
+      if (!entry) throw new GatewayError('未找到指定模型，请从 /v1/models 选择', { status: 404, code: 'model_not_found' });
+      if (entry.provider.plugin?.mode === 'task' && asked !== entry.publicID) throw invalid('任务插件必须明确指定 服务商/模型ID');
+      if (!entry.free) throw new GatewayError('该模型未被配置为可使用的免费来源', { status: 403, code: 'model_not_enabled' });
+      entries = [entry];
+    }
+    const needs = requirements(body);
+    entries = entries.filter((e) => e.free && Object.entries(needs).every(([feature, required]) => !required || e.capabilities[feature] !== false));
+    if (entries.length === 0) throw new GatewayError('没有满足本次请求能力要求的免费模型', { status: 503, code: 'no_available_model' });
+    return entries;
+  }
+
+  acquire(entry) {
+    const now = Date.now();
+    const p = entry.provider;
+    const state = this.states.get(p.id);
+    const rest = Math.max(this.cooldowns.get(p.quotaGroup) ?? 0, this.modelCooldowns.get(entry.publicID) ?? 0) - now;
+    if (rest > 0) return { retryAfterMs: rest };
+    if (state.active >= p.maxConcurrency) return { retryAfterMs: 1000 };
+    state.requests = state.requests.filter((at) => at > now - 60_000);
+    if (p.requestsPerMinute > 0 && state.requests.length >= p.requestsPerMinute) {
+      return { retryAfterMs: Math.max(1, state.requests[0] + 60_000 - now) };
+    }
+    if (p.quota) {
+      const budget = this.quotas.reserve(p.quotaGroup, p.quota, now);
+      if (!budget.allowed) return { retryAfterMs: budget.retryAfterMs, reason: budget.reason };
+    }
+    state.active++;
+    if (p.requestsPerMinute > 0) state.requests.push(now);
+    let released = false;
+    return { release() { if (!released) { released = true; state.active--; } } };
+  }
+
+  async request(protocol, input, { signal } = {}) {
+    if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
+    for (const field of ['models', 'fallbacks', 'provider', 'route', 'api_key', 'apiKey', 'base_url', 'baseURL', 'extra_body']) {
+      if (input && Object.hasOwn(input, field)) throw invalid(`${field} 只能由宿主配置，不能在模型请求中覆盖`);
+    }
+    const body = normalizeRequest(protocol, input);
+    try { JSON.stringify(body); } catch { throw invalid('请求必须能序列化为 JSON，不能包含循环引用或 BigInt'); }
+    const entries = this.candidates(body);
+    if (this.activeRequests.size >= this.config.maxConcurrency) {
+      throw new GatewayError('网关当前并发已满', { status: 429, code: 'gateway_busy', retryAfterMs: 1000 });
+    }
+    const root = new AbortController();
+    const requestID = randomUUID();
+    const userAbort = () => root.abort(new GatewayError('请求已取消', { status: 499, code: 'request_cancelled' }));
+    if (signal?.aborted) userAbort();
+    else signal?.addEventListener('abort', userAbort, { once: true });
+    const timeout = setTimeout(() => root.abort(new GatewayError('请求超过总时限', { status: 504, code: 'request_timeout' })), this.config.requestTimeoutMs);
+    timeout.unref?.();
+    this.activeRequests.add(root);
+    let finalized = false;
+    let currentRelease = null;
+    const cleanup = () => {
+      if (finalized) return;
+      finalized = true;
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', userAbort);
+      this.activeRequests.delete(root);
+      currentRelease?.();
+    };
+    root.signal.addEventListener('abort', cleanup, { once: true });
+    const checkAbort = () => { if (root.signal.aborted) throw root.signal.reason; };
+    let attempts = 0;
+    let failures = 0;
+    const exhausted = new Set();
+    let earliest = Infinity;
+    try {
+      for (const entry of entries) {
+        checkAbort();
+        if (failures >= this.config.maxAttempts) break;
+        const provider = entry.provider;
+        if (exhausted.has(provider.quotaGroup)) continue;
+        // A concurrent refresh may have removed or repriced a backup model.
+        if (!this.entries.get(entry.publicID)?.free) continue;
+        const lease = this.acquire(entry);
+        if (!lease.release) {
+          if (lease.retryAfterMs) earliest = Math.min(earliest, lease.retryAfterMs);
+          if (lease.reason) {
+            exhausted.add(provider.quotaGroup);
+            this.emit({ type: 'quota_skipped', requestID, provider: provider.id, reason: lease.reason });
+          }
+          continue;
+        }
+        attempts++;
+        currentRelease = lease.release;
+        const attempt = new AbortController();
+        const abortAttempt = () => attempt.abort(root.signal.reason);
+        root.signal.addEventListener('abort', abortAttempt, { once: true });
+        let firstTimer;
+        const attemptTimer = setTimeout(() => attempt.abort(new GatewayError(`服务商 ${provider.id} 响应超时`, { status: 504, code: 'upstream_timeout', retryable: true })), this.config.attemptTimeoutMs);
+        attemptTimer.unref?.();
+        if (body.stream) {
+          firstTimer = setTimeout(() => attempt.abort(new GatewayError(`服务商 ${provider.id} 首内容超时`, { status: 504, code: 'upstream_timeout', retryable: true })), this.config.firstTokenTimeoutMs);
+          firstTimer.unref?.();
+        }
+        const dispose = () => {
+          clearTimeout(firstTimer);
+          clearTimeout(attemptTimer);
+          root.signal.removeEventListener('abort', abortAttempt);
+          lease.release();
+          if (currentRelease === lease.release) currentRelease = null;
+        };
+        const meta = { requestID, provider: provider.id, model: entry.publicID, requestedModel: body.model };
+        this.emit({ type: 'attempt', ...meta, attempt: attempts });
+        try {
+          const payload = { ...body, model: entry.id };
+          const response = provider.plugin
+            ? await this.plugins.get(provider.id).request(payload, requestID, attempt.signal)
+            : await this.fetch(`${provider.baseURL}/chat/completions`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: body.stream ? 'text/event-stream' : 'application/json', ...auth(provider) },
+              body: JSON.stringify(payload),
+              redirect: 'error',
+              signal: attempt.signal,
+            });
+          if (!response.ok) {
+            let errorBody;
+            try { errorBody = await readJSON(response, this.config.maxResponseBytes); } catch { checkAbort(); }
+            throw upstreamError(provider, response.status, errorBody, response.headers.get('retry-after'), this.config.cooldownMs);
+          }
+          if (!body.stream) {
+            const reply = await readJSON(response, this.config.maxResponseBytes);
+            if (reply.error) throw upstreamError(provider, errorStatus(reply.error.status), reply, response.headers.get('retry-after'), this.config.cooldownMs);
+            if (!Array.isArray(reply.choices) || !reply.choices[0]?.message) {
+              throw new GatewayError('上游响应缺少有效回答', { status: 502, code: 'invalid_upstream_response', retryable: true });
+            }
+            checkAbort();
+            dispose();
+            const data = convertResponse(protocol, reply, { model: body.model });
+            cleanup();
+            this.emit({ type: 'completed', ...meta });
+            return { ...meta, data };
+          }
+          if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+            await response.body?.cancel();
+            throw new GatewayError('上游未返回 SSE 响应', { status: 502, code: 'invalid_upstream_response', retryable: true });
+          }
+          const iterator = chatChunks(response, provider, this.config)[Symbol.asyncIterator]();
+          const prefix = [];
+          let bytes = 0;
+          for (;;) {
+            const next = await iterator.next();
+            if (next.done) throw new GatewayError('上游未返回任何有效内容', { status: 502, code: 'empty_upstream_response', retryable: true });
+            prefix.push(next.value);
+            bytes += Buffer.byteLength(JSON.stringify(next.value));
+            if (meaningful(next.value)) break;
+            if (prefix.length > 64 || bytes > 256 * 1024) {
+              throw new GatewayError('上游连续返回无内容事件', { status: 502, code: 'invalid_upstream_response', retryable: true });
+            }
+          }
+          clearTimeout(firstTimer);
+          clearTimeout(attemptTimer);
+          checkAbort();
+          const chunks = async function* () {
+            try {
+              yield* prefix;
+              for (;;) {
+                const next = await iterator.next();
+                if (next.done) break;
+                yield next.value;
+              }
+            } finally {
+              attempt.abort();
+              await iterator.return?.();
+            }
+          };
+          const converted = convertStream(protocol, chunks(), { model: body.model });
+          let cancelled = false;
+          const cancel = () => {
+            if (cancelled) return;
+            cancelled = true;
+            if (!finalized) root.abort(new GatewayError('请求已取消', { status: 499, code: 'request_cancelled' }));
+            attempt.abort();
+            dispose();
+            cleanup();
+            Promise.resolve(iterator.return?.()).catch(() => {});
+          };
+          const events = cancelOnClose(this.finishStream(converted, { root, attempt, dispose, cleanup, meta, provider }), cancel);
+          return { ...meta, events, cancel, signal: root.signal };
+        } catch (error) {
+          attempt.abort();
+          dispose();
+          checkAbort();
+          const failure = error instanceof GatewayError ? error : attempt.signal.reason instanceof GatewayError ? attempt.signal.reason
+            : new GatewayError(`服务商 ${provider.id} 连接失败`, { status: 502, code: 'upstream_connection_error', retryable: true, cause: error });
+          this.emit({ type: 'attempt_failed', ...meta, code: failure.code, status: failure.status });
+          if (!failure.retryable) throw failure;
+          const rest = failure.retryAfterMs || this.config.cooldownMs;
+          // An exhausted group should not consume the retry allowance of a
+          // different account. Each group can be tried at most once for quota.
+          if (quotaFailure(failure)) exhausted.add(provider.quotaGroup);
+          else failures++;
+          const shared = [401, 402, 403, 429].includes(failure.upstreamStatus)
+            || quotaFailure(failure) || failure.code === 'upstream_connection_error' || failure.code === 'plugin_unavailable';
+          if (shared) this.cooldowns.set(provider.quotaGroup, Date.now() + rest);
+          else this.modelCooldowns.set(entry.publicID, Date.now() + rest);
+          earliest = Math.min(earliest, rest);
+          if (!automatic(body.model)) throw failure;
+        }
+      }
+      checkAbort();
+      if (exhausted.size && !failures) {
+        throw new GatewayError('当前免费额度已用尽、受限或不可用，暂无可切换的来源', {
+          status: 429, code: 'quota_exhausted', retryAfterMs: Number.isFinite(earliest) ? earliest : 0,
+        });
+      }
+      throw new GatewayError(attempts ? '所有候选免费模型均未成功回答' : '候选模型正在冷却、限流或处理其他请求', {
+        status: attempts ? 503 : 429,
+        code: attempts ? 'all_upstreams_unavailable' : 'all_upstreams_busy',
+        retryAfterMs: Number.isFinite(earliest) ? earliest : 1000,
+      });
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+  }
+
+  async *finishStream(converted, { root, attempt, dispose, cleanup, meta, provider }) {
+    try {
+      for await (const event of converted) {
+        if (root.signal.aborted) throw root.signal.reason;
+        yield event;
+      }
+      this.emit({ type: 'completed', ...meta });
+    } catch (error) {
+      this.emit({ type: 'stream_failed', ...meta, code: error.code ?? 'upstream_stream_interrupted' });
+      if (root.signal.aborted) throw root.signal.reason;
+      if (error.retryable && quotaFailure(error)) this.cooldowns.set(provider.quotaGroup, Date.now() + (error.retryAfterMs || this.config.cooldownMs));
+      else if (error.retryable || !(error instanceof GatewayError)) this.modelCooldowns.set(meta.model, Date.now() + this.config.cooldownMs);
+      throw error;
+    } finally {
+      attempt.abort();
+      dispose();
+      cleanup();
+    }
+  }
+
+  async call(protocol, body, options) {
+    const result = await this.request(protocol, body, options);
+    if (!result.events) return result.data;
+    const iterator = async function* () {
+      try {
+        for await (const event of result.events) if (event.data !== '[DONE]') yield event.data;
+      } finally { result.cancel(); }
+    };
+    return cancelOnClose(iterator(), result.cancel);
+  }
+
+  chatCompletions(body, options) { return this.call('chat', body, options); }
+  responses(body, options) { return this.call('responses', body, options); }
+  messages(body, options) { return this.call('messages', body, options); }
+
+  close() {
+    this.closed = true;
+    this.quotas.close();
+    clearInterval(this.refreshTimer);
+    for (const request of this.activeRequests) request.abort(new GatewayError('网关正在关闭', { status: 503, code: 'gateway_closed' }));
+    for (const plugin of this.plugins.values()) plugin.close();
+  }
+}
+
+export async function createGateway(config, options) {
+  const gateway = new Gateway(config, options);
+  await gateway.refreshModels();
+  if (gateway.config.refreshIntervalMs > 0) {
+    gateway.refreshTimer = setInterval(() => gateway.refreshModels().catch(() => {}), gateway.config.refreshIntervalMs);
+    gateway.refreshTimer.unref();
+  }
+  return gateway;
+}

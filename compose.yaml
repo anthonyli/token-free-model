@@ -1,0 +1,28 @@
+name: tfm
+services:
+  gateway:
+    build: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    env_file: .env
+    environment:
+      GATEWAY_API_KEY: "${GATEWAY_API_KEY:?请在 .env 中设置 GATEWAY_API_KEY}"
+      KILO_FREE: "${KILO_FREE:-0}"
+      HOST: 0.0.0.0
+      PORT: "3426"
+      GATEWAY_QUOTA_FILE: /home/node/.tfm/quotas.sqlite
+      GATEWAY_PLUGIN_DIR: /home/node/.tfm/plugins
+    ports:
+      - "127.0.0.1:${TFM_PORT:-3426}:3426"
+    volumes:
+      - gateway-data:/home/node/.tfm
+      - ./.tfm/config:/etc/tfm:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  gateway-data:

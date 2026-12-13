@@ -1,0 +1,210 @@
+// OpenCode provider hooks run only in the provider child process. The host
+// deliberately has no access to Magpie's files, accounts, or gateway.
+import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { classifyModel, isChatModel } from './modalities.js';
+
+const valid = (id) => typeof id === 'string' && id.length > 0 && id.length <= 512 && id === id.trim() && !/[\x00-\x1f\x7f]/.test(id);
+const clean = (s) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300) : '';
+const chatSDKs = new Set(['@ai-sdk/openai-compatible', '@ai-sdk/groq', '@ai-sdk/deepseek', '@ai-sdk/xai', 'groq', 'deepseek', 'xai']);
+
+function modelInfo(key, value, provider) {
+  const m = value ?? {};
+  const npm = m.api?.npm ?? m.provider?.npm ?? provider.npm ?? '@ai-sdk/openai-compatible';
+  if (!valid(key) || !valid(m.api?.id ?? m.id ?? key) || m.disabled || m.status === 'deprecated') return;
+  const inputs = m.capabilities?.input;
+  const capabilities = {};
+  const caps = { tools: m.capabilities?.toolcall ?? m.tool_call,
+    vision: inputs?.image ?? m.modalities?.input?.includes?.('image') ?? m.attachment,
+    json: m.capabilities?.json };
+  for (const [feature, enabled] of Object.entries(caps)) if (typeof enabled === 'boolean') capabilities[feature] = enabled;
+  const hints = { id: key, chat: chatSDKs.has(npm), vision: capabilities.vision };
+  const types = classifyModel(m, hints);
+  const chat = hints.chat && isChatModel(m, types, hints);
+  const cost = m.cost ?? {};
+  const priced = [m.rate, cost.input, cost.output, cost.cache_read, cost.cache_write, cost.cache?.read, cost.cache?.write]
+    .some((n) => n != null && Number(String(n).replace(/^x/i, '')) !== 0);
+  return { id: key, capabilities, ...types, chat, free: m.free === true, priced: priced || m.free === false };
+}
+
+function save(file, data) {
+  const tmp = file + '.' + randomUUID();
+  try {
+    writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, file);
+  } finally { rmSync(tmp, { force: true }); }
+}
+
+export async function openAdapter(options) {
+  const { entry, provider: id, package: pkg, directory, apiKey, anonymous, inspect } = options;
+  const authFile = join(directory, 'auth.json');
+  const config = { provider: Object.create(null) };
+  let auth, loader, refreshing, revision, lock = Promise.resolve();
+  function account() {
+    const saved = JSON.parse(readFileSync(authFile, 'utf8'));
+    if (saved.package !== pkg || saved.provider !== id) throw new Error('account mismatch');
+    return saved;
+  }
+  function assertCurrent() {
+    if (inspect || apiKey || anonymous) return;
+    if (!auth || account().revision !== revision) throw new Error('account changed');
+  }
+  if (!inspect) {
+    if (apiKey) auth = { type: 'api', key: apiKey };
+    else if (!anonymous) {
+      try {
+        const saved = account();
+        revision = saved.revision;
+        auth = saved.auth;
+      } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    }
+  }
+  function setAuth(body, interactive = false) {
+    if (inspect || anonymous || apiKey || !body || !['api', 'oauth'].includes(body.type)) throw new Error('read-only auth');
+    // A separate CLI process may have logged this account out or replaced
+    // its credentials while a token refresh was in flight.
+    if (!interactive) assertCurrent();
+    const nextRevision = randomUUID();
+    save(authFile, { package: pkg, provider: id, revision: nextRevision, auth: body });
+    revision = nextRevision;
+    auth = body;
+    loader = null;
+  }
+  const getAuth = async () => { if (auth) assertCurrent(); return auth; };
+  const client = {
+    auth: {
+      async set({ body }) { setAuth(body); return { data: true }; },
+      async remove() {
+        if (auth && !inspect && !apiKey && !anonymous) {
+          assertCurrent();
+          rmSync(authFile, { force: true });
+          loader = null;
+          auth = undefined;
+        }
+        return { data: true };
+      },
+      lock(_, fn) {
+        const pending = lock.then(() => fn(auth));
+        lock = pending.catch(() => {});
+        return pending;
+      },
+    },
+    config: { get: async () => ({ data: config }) },
+    app: { log: async () => ({}) }, tui: { showToast: async () => ({}) },
+  };
+  const input = { client, worktree: directory, directory, project: { id: 'tfm', worktree: directory },
+    serverUrl: new URL('http://localhost'), $: globalThis.Bun?.$,
+    magpie: { option: (...args) => options.settings?.[args.at(-1)], options: () => ({ ...options.settings }), load() {}, tag() {} } };
+  const module = await import(pathToFileURL(entry).href);
+  const plugins = new Map();
+  const seen = new Set();
+  for (const [name, exported] of Object.entries(module)) {
+    if (options.export && options.export !== name) continue;
+    const init = exported?.server ?? exported;
+    if (typeof init !== 'function' || seen.has(init)) continue;
+    seen.add(init);
+    const hooks = await init(input);
+    const providerID = hooks?.auth?.provider ?? hooks?.provider?.id;
+    if (!valid(providerID)) continue;
+    if (!inspect && providerID !== id) continue;
+    await hooks.config?.(config);
+    if (!plugins.has(providerID)) plugins.set(providerID, { name, hooks });
+  }
+  const manifest = [...plugins].map(([provider, plugin]) => {
+    const info = config.provider?.[provider] ?? {};
+    const methods = plugin.hooks.auth?.methods ?? [];
+    return { provider, export: plugin.name, name: clean(info.name), sdk: clean(info.npm),
+      methods: methods.map((m, index) => ({ index, type: clean(m.type), label: clean(m.label) })),
+      dynamic: typeof plugin.hooks.provider?.models === 'function', models: Object.keys(info.models ?? {}).filter(valid) };
+  });
+  if (inspect) return { manifest };
+  if (!plugins.has(id)) throw new Error('unknown provider');
+  const { hooks } = plugins.get(id);
+  const provider = { id, models: {}, ...config.provider?.[id] };
+  let models = new Map();
+  let login;
+  async function prepare() {
+    if (!auth && !anonymous) throw new Error('sign in first');
+    assertCurrent();
+    if (!refreshing) {
+      refreshing = (async () => {
+        if (auth?.type === 'oauth' && hooks.auth?.refresh && auth.expires > 0 &&
+            auth.expires <= Date.now() + (hooks.auth.refreshLead ?? 300_000)) {
+          const next = await hooks.auth.refresh(auth, provider);
+          if (next) setAuth({ ...auth, ...next });
+        }
+        if (!loader) loader = await hooks.auth?.loader?.(getAuth, provider) ?? {};
+      })().finally(() => { refreshing = null; });
+    }
+    return refreshing;
+  }
+  return {
+    manifest,
+    async begin({ method }) {
+      const selected = hooks.auth?.methods?.[method];
+      if (apiKey || anonymous || selected?.type !== 'oauth' || selected.prompts?.length) throw new Error('unsupported login method');
+      login = await selected.authorize({});
+      if (!['auto', 'code'].includes(login.method) || !/^https?:\/\//.test(login.url)) throw new Error('unsupported login');
+      return { url: new URL(login.url).href, instructions: clean(login.instructions), method: login.method };
+    },
+    async finish({ code }) {
+      const result = await login.callback(code);
+      login = null;
+      if (result?.type !== 'success') throw new Error('login rejected');
+      const { type, ...fields } = result;
+      if (fields.access) setAuth({ ...fields, type: 'oauth' }, true);
+      else if (fields.key) setAuth({ ...fields, type: 'api' }, true);
+      else throw new Error('missing authorization');
+      return true;
+    },
+    async catalog() {
+      await prepare();
+      const rows = hooks.provider?.models ? await hooks.provider.models(provider, { auth }) : provider.models;
+      if (!rows || typeof rows !== 'object' || Array.isArray(rows) || rows[Symbol.for('magpie.fellBack')]) {
+        throw new Error('invalid or stale model list');
+      }
+      const next = new Map();
+      const result = [];
+      for (const [key, row] of Object.entries(rows)) {
+        const info = modelInfo(key, row, provider);
+        if (!info) continue;
+        if (info.chat) next.set(key, row ?? {});
+        result.push(info);
+      }
+      models = next;
+      return result;
+    },
+    async usage() {
+      await prepare();
+      if (!hooks.auth?.usage) return null;
+      const usage = await hooks.auth.usage(getAuth, provider);
+      if (!Array.isArray(usage?.windows) || usage.error) throw new Error('usage unavailable');
+      return usage.windows.slice(0, 30).map((w) => ({
+        name: clean(w.name), unit: clean(w.unit),
+        ...Object.fromEntries(['used', 'limit', 'balance', 'resetsAt'].filter((key) => Number.isFinite(w[key])).map((key) => [key, w[key]])),
+      }));
+    },
+    async request({ body, requestID }, signal) {
+      await prepare();
+      const model = models.get(body.model);
+      if (!model) throw new Error('unavailable model');
+      const base = loader.baseURL || model.api?.url || model.provider?.api || provider.api || provider.options?.baseURL;
+      const url = new URL(base);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('invalid endpoint');
+      url.pathname = url.pathname.replace(/\/+$/, '') + '/chat/completions';
+      const key = loader.apiKey ?? (auth?.type === 'api' ? auth.key : undefined);
+      const headers = new Headers(key ? { Authorization: 'Bearer ' + key } : {});
+      for (const extra of [provider.options?.headers, model.headers, loader.headers]) {
+        if (extra) new Headers(extra).forEach((v, k) => headers.set(k, v));
+      }
+      headers.set('content-type', 'application/json');
+      headers.set('accept', body.stream ? 'text/event-stream' : 'application/json');
+      const output = { headers: Object.fromEntries(headers) };
+      await hooks['chat.headers']?.({ sessionID: requestID, provider, model: { ...model, providerID: id, id: body.model } }, output);
+      const payload = JSON.stringify({ ...body, model: model.api?.id ?? model.id ?? body.model });
+      return (loader.fetch ?? fetch)(url.href, { method: 'POST', headers: output.headers, body: payload, signal, redirect: 'error' });
+    },
+  };
+}

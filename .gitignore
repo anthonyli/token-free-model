@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+*.local.json
+node_modules/
+coverage/
+.DS_Store
+magpie-main/
+.open-free-llm/
+dist/
+.tfm/
+*.zip
+*.tgz
+*.sqlite
+*.sqlite-*

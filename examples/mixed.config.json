@@ -1,0 +1,18 @@
+{
+  "providers": [
+    { "id": "ollama", "kind": "ollama", "baseURL": "http://127.0.0.1:11434/v1", "maxConcurrency": 1 },
+    { "id": "openrouter", "kind": "openrouter", "baseURL": "https://openrouter.ai/api/v1", "apiKeyEnv": "OPENROUTER_API_KEY", "priority": 20 },
+    {
+      "id": "groq",
+      "kind": "allowance",
+      "baseURL": "https://api.groq.com/openai/v1",
+      "apiKeyEnv": "GROQ_API_KEY",
+      "models": ["openai/gpt-oss-20b"],
+      "priority": 30,
+      "quotaGroup": "groq-account",
+      "quota": { "dailyRequests": 30, "monthlyRequests": 200, "timeZone": "UTC" }
+    }
+  ],
+  "refreshIntervalMs": 600000,
+  "server": { "port": 3426 }
+}

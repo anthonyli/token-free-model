@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createGateway, createGatewayServer } from '../src/index.js';
+import { TFMPlugin } from '../plugins/opencode-tfm-auth/index.mjs';
+import { bodyOf, provider, reply, streamReply, upstream } from './helpers.js';
+
+test('Magpie 发现、安装和注册都指向同一 TFM 供应商', async () => {
+  const manifest = new URL('../plugins/opencode-tfm-auth/package.json', import.meta.url);
+  const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+  assert.equal(pkg.name, 'opencode-tfm-auth');
+  assert.equal(pkg.magpie.name, 'TFM');
+  assert.equal(pkg.exports['.'], pkg.main);
+  assert.equal(pkg.exports['./server'], pkg.main);
+  const { TFMPlugin: plugin } = await import(new URL(pkg.main, manifest).href);
+  const hooks = await plugin();
+  const config = {};
+  hooks.config(config);
+  assert.equal(hooks.provider.id, 'tfm');
+  assert.equal(hooks.auth.provider, hooks.provider.id);
+  assert.equal(config.provider.tfm.name, pkg.magpie.name);
+});
+
+async function open(t, baseURL, options = { localNoKey: true }) {
+  const gateway = await createGateway({ providers: [provider('mock', baseURL, {
+    models: [{ id: 'group/m', capabilities: { vision: true, tools: false } }],
+  })] });
+  const server = createGatewayServer(gateway, options);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.shutdown({ timeoutMs: 250 }));
+  return 'http://127.0.0.1:' + server.address().port + '/v1';
+}
+
+test('Magpie 原生插件只需连接本机，目录与指定模型 ID 保持一致，JSON 和 SSE 通过真实网关', async (t) => {
+  const bodies = [];
+  const target = await upstream(t, async (req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer mock-upstream-secret');
+    const body = await bodyOf(req);
+    bodies.push(body.model);
+    body.stream ? streamReply(res, 'answer') : reply(res, 'answer');
+  });
+  const baseURL = await open(t, target);
+  const hooks = await TFMPlugin();
+  const config = {};
+  await hooks.config(config);
+  assert.equal(hooks.auth.provider, 'tfm');
+  assert.ok(hooks.auth.methods.every((m) => m.keyless));
+  const result = await hooks.auth.methods[1].authorize({ baseURL });
+  assert.equal(result.type, 'success');
+  const auth = { ...result, type: 'api' };
+  const models = await hooks.provider.models(config.provider[hooks.auth.provider], { auth });
+  assert.deepEqual(Object.keys(models), ['auto', 'mock/group/m']);
+  const m = models['mock/group/m'];
+  assert.equal(m.api.id, 'mock/group/m');
+  assert.equal(m.capabilities.input.image, true);
+  assert.equal(m.capabilities.toolcall, false);
+  const loader = await hooks.auth.loader(async () => auth);
+  assert.equal(loader.baseURL, baseURL);
+  for (const stream of [false, true]) {
+    const res = await loader.fetch(loader.baseURL + '/chat/completions', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: stream ? m.api.id : 'auto', stream, messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.match(text, /answer/);
+    if (stream) assert.match(text, /\[DONE\]/);
+  }
+  assert.deepEqual(bodies, ['group/m', 'group/m']);
+  await assert.rejects(loader.fetch('https://elsewhere.invalid/v1/chat/completions', { method: 'POST' }), /网关/);
+});
+
+test('免 Key 插件拒绝远程 URL、非网关接口和需要密钥的网关', async (t) => {
+  const hooks = await TFMPlugin();
+  const connect = hooks.auth.methods[1];
+  const field = connect.prompts[0];
+  assert.equal(field.validate('http://[::1]:3426/v1/'), undefined);
+  for (const baseURL of ['https://server.example/v1', 'http://127.0.0.1.attacker.invalid/v1', 'http://192.168.1.10/v1',
+    'http://user@localhost/v1', 'http://localhost/v1?key=test', 'file:///v1', 'http://localhost:3426/other']) {
+    assert.ok(field.validate(baseURL));
+    assert.equal((await connect.authorize({ baseURL })).type, 'failed');
+  }
+  const stranger = await upstream(t, (_, res) => res.end('{"data":[{"id":"auto"}]}'));
+  const secured = await open(t, stranger, { apiKey: 'test-only-12345' });
+  for (const baseURL of [stranger, secured]) {
+    assert.equal((await connect.authorize({ baseURL })).type, 'failed');
+  }
+});
+
+test('插件不透传宿主密钥，拒绝跨地址重定向', async (t) => {
+  const hooks = await TFMPlugin();
+  let redirected = false;
+  const target = await upstream(t, (_, res) => { redirected = true; res.end(); });
+  let headers;
+  const baseURL = await upstream(t, (req, res) => {
+    headers = req.headers;
+    res.writeHead(307, { location: target });
+    res.end();
+  });
+  const loader = await hooks.auth.loader(async () => ({ type: 'api', key: 'local', metadata: { baseURL } }));
+  await assert.rejects(loader.fetch(baseURL + '/chat/completions', {
+    method: 'POST', headers: { Authorization: 'Bearer example', Cookie: 'test', 'X-Api-Key': 'example' },
+  }));
+  assert.equal(headers.authorization, undefined);
+  assert.equal(headers.cookie, undefined);
+  assert.equal(headers['x-api-key'], undefined);
+  assert.equal(redirected, false);
+});

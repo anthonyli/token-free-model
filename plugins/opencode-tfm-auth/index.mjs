@@ -1,0 +1,104 @@
+// Standalone OpenCode provider for Magpie. This package is installed on
+// the client. It never needs access to upstream accounts or gateway files.
+const id = 'tfm';
+const sdk = '@ai-sdk/openai-compatible';
+const home = 'http://127.0.0.1:3426/v1';
+const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+function endpoint(value) {
+  try {
+    const url = new URL(value);
+    const local = loopback.has(url.hostname);
+    if (url.username || url.password || url.search || url.hash || /[?#]/.test(value) ||
+        !/^https?:$/.test(url.protocol) || !local || !/^\/v1\/?$/.test(url.pathname)) throw new Error();
+    return url.href.replace(/\/$/, '');
+  } catch {
+    throw new Error('请输入以 /v1 结尾的本机回环地址');
+  }
+}
+
+function prompt() {
+  return {
+    type: 'text', key: 'baseURL', message: '本机网关地址', placeholder: home,
+    validate(value) { try { endpoint(value); } catch (e) { return e.message; } },
+  };
+}
+
+async function catalog(baseURL) {
+  const headers = { accept: 'application/json' };
+  const res = await fetch(baseURL + '/models', {
+    headers, redirect: 'error', signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) {
+    await res.body?.cancel();
+    if (res.status === 401) throw new Error('请在 TFM 开启本机免 Key，或改用自定义供应商并填写网关密钥');
+    throw new Error('读取网关目录失败，HTTP ' + res.status);
+  }
+  const body = await res.json();
+  if (!Array.isArray(body?.data) || !body.data.some((m) => m?.id === 'auto' && m.owned_by === 'gateway')) {
+    throw new Error('该地址未返回 TFM 模型目录');
+  }
+  const result = Object.create(null);
+  for (const row of body.data) {
+    const name = row?.id;
+    if (typeof name !== 'string' || !name.trim() || /[\x00-\x1f\x7f]/.test(name) || name.length > 600 ||
+        ['__proto__', 'constructor', 'prototype'].includes(name)) continue;
+    const input = { text: true };
+    const caps = row.capabilities ?? {};
+    if (typeof caps.vision === 'boolean') input.image = caps.vision;
+    result[name] = {
+      id: name, name: name === 'auto' ? '自动切换 · auto' : name === 'auto-local' ? '仅本地 · auto-local' : name,
+      api: { id: name, url: baseURL, npm: sdk },
+      capabilities: { input, output: { text: true }, toolcall: caps.tools !== false },
+    };
+  }
+  return result;
+}
+
+async function connectLocal(inputs) {
+  try {
+    const baseURL = endpoint(inputs?.baseURL ?? home);
+    await catalog(baseURL);
+    // Magpie stores a nonempty identifier even when no credential is needed.
+    return { type: 'success', key: 'local', metadata: { baseURL } };
+  } catch (e) {
+    return { type: 'failed', error: e.message.includes('网关') ? e.message : '无法连接，请检查 TFM 是否已启动及本机端口' };
+  }
+}
+
+export async function TFMPlugin() {
+  return {
+    config(config) {
+      config.provider ??= {};
+      config.provider[id] = { name: 'TFM', npm: sdk, api: home, models: { auto: { name: '自动切换 · auto' } } };
+    },
+    auth: {
+      provider: id,
+      methods: [
+        { type: 'api', keyless: true, label: '连接本机 · 免 Key', authorize: connectLocal },
+        { type: 'api', keyless: true, label: '自定义本机地址 · 免 Key', prompts: [prompt()], authorize: connectLocal },
+      ],
+      async loader(getAuth) {
+        const baseURL = endpoint((await getAuth())?.metadata?.baseURL ?? home);
+        return {
+          baseURL,
+          async fetch(input, init) {
+            const url = new URL(input instanceof Request ? input.url : input);
+            if (url.href !== baseURL + '/chat/completions' || init?.method !== 'POST') {
+              throw new Error('请求地址与所选网关不一致');
+            }
+            const headers = new Headers(init.headers);
+            for (const name of ['authorization', 'x-api-key', 'cookie', 'proxy-authorization']) headers.delete(name);
+            return fetch(url, { ...init, headers, redirect: 'error' });
+          },
+        };
+      },
+    },
+    provider: {
+      id,
+      async models(provider, { auth } = {}) {
+        return auth ? catalog(endpoint(auth.metadata?.baseURL ?? home)) : provider.models;
+      },
+    },
+  };
+}

@@ -1,0 +1,39 @@
+# 在服务器上运行 TFM
+
+**从旧版升级**　请先备份原配置和数据卷。使用旧版默认 Compose 项目名的部署，在原 `.env` 里设置 `COMPOSE_PROJECT_NAME=open-free-llm`，以继续使用原命名卷。自定义项目名则保留原值。使用自定义配置时将原配置目录迁至 `.tfm/config`，同步将 `GATEWAY_CONFIG` 的容器路径改为 `/etc/tfm/gateway.json`。旧的宿主端口变量改为 `TFM_PORT`。重建后检查实际挂载的数据卷和额度记录。
+
+本工具主要供个人自用。向他人提供服务前，请查看[隐私政策](../PRIVACY.md)，核实上游授权范围，明确告知使用者数据去向、留存方式和联系渠道。镜像内的 `/app/` 目录包含 `LICENSE`、`PRIVACY.md` 和 `THIRD_PARTY_NOTICES`。
+
+把发布包放在服务器的一个空目录中，执行 `tar -xzf tfm-0.0.1.tgz` 后进入 `package`，或直接进入源码根目录。服务器只需安装 Docker 和支持 `up --wait` 的 Docker Compose。
+
+```sh
+sh deploy/up.sh
+```
+
+首次启动会在缺少 `.env` 时生成一份权限为 600 的文件，内含随机网关密钥。已有文件会保留，请确认它包含 `GATEWAY_API_KEY`。脚本会等待网关正常启动并用密钥查询模型数，不发起推理或打印密钥。
+
+同一台主机上的产品后端可把 OpenAI 兼容地址设为 `http://127.0.0.1:3426/v1`，密钥取自 `.env` 中的 `GATEWAY_API_KEY`，模型填 `auto`。只在后端保管密钥。服务默认只发布到宿主回环地址。要换宿主端口，在 `.env` 设置 `TFM_PORT`。同一 Compose 网络内的容器可使用 `http://gateway:3426/v1`。跨主机接入请使用受保护的网络或带 HTTPS 和访问限制的反向代理。
+
+## 开通来源
+
+空白安装不会启用任何云模型。按 [配置示例](../.env.example) 在服务器的 `.env` 填入你有权使用的来源，再运行 `sh deploy/up.sh`。若仅用非敏感内容体验匿名推理，可显式执行 `KILO_FREE=1 sh deploy/up.sh`。要在重建时保留该选项，写入 `.env`。[Kilo 部分模型可能记录输入输出](https://kilo.ai/docs/gateway/models-and-providers)。请先确认平台使用范围和额度。所有来源用尽时网关会返回错误。
+
+自定义配置放在宿主机 `.tfm/config/gateway.json`，在 `.env` 设置 `GATEWAY_CONFIG=/etc/tfm/gateway.json`。它会替换默认预设。配置目录只读挂载，确保容器的 node 用户可以读取 JSON，密钥通过 `apiKeyEnv` 引用。请保留默认 `pluginDir` 和 `quotaFile`，让服务使用持久卷。容器内的本地地址指向容器自身。
+
+若服务器上已有监听回环地址的 Ollama、LM Studio 或本地推理服务，建议直接在同一主机用 Node.js 22.15+ 运行。准备好 `.env` 中的网关密钥和所需来源，执行 `node --env-file=.env bin/server.js`。无需安装 npm 依赖。模型用 `auto-local` 可限制在本机，`auto` 允许本机不可用时转到已启用的云端。
+
+多用户服务器、端口转发和反向代理环境请显式配置 `GATEWAY_LOCAL_NO_KEY=0` 与 `GATEWAY_API_KEY`。本机免密允许同机所有进程访问，无法识别所有经过本机代理的远程请求。Docker 镜像监听容器内所有网卡，始终需要有效的网关密钥。
+
+## 插件和维护
+
+仅安装你审查过的插件。插件加载时会执行第三方代码。镜像提供 Node.js 和 npm，要求 Bun 或本机图形界面的插件需额外运行环境。服务端插件不会自动继承个人电脑的登录。详见[插件接入](../docs/plugins.md)。
+
+```sh
+docker compose run --rm --no-deps gateway node bin/server.js plugin --help
+docker compose run --rm --no-deps gateway node bin/server.js plugin list
+docker compose logs --tail 30 gateway
+```
+
+同样可把末尾的 `list` 换为 `install 包名@精确版本` 或 `inspect 包名`。在 JSON 中定义对应来源后，按插件支持的方式使用 `login 来源ID 方法序号` 或配置 API Key。插件更新、授权变化、`logout 来源ID` 或只修改 JSON 后，运行 `docker compose restart gateway`。修改 `.env` 后需重新执行启动脚本。
+
+额度数据库、插件及账号授权位于命名卷 `gateway-data`，容器内目录为 `/home/node/.tfm`。请保护该卷及备份。用 `docker compose down` 停止服务，避免加 `-v` 删除数据。

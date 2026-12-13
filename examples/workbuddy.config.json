@@ -1,0 +1,26 @@
+{
+  "providers": [
+    {
+      "id": "workbuddy",
+      "kind": "opencode",
+      "apiKeyEnv": "WORKBUDDY_API_KEY",
+      "free": true,
+      "priority": 20,
+      "plugin": {
+        "package": "@magpie-community/opencode-workbuddy-auth",
+        "provider": "workbuddy",
+        "export": "WorkBuddyAuthPlugin",
+        "mode": "chat",
+        "settings": { "free_only": true }
+      }
+    },
+    {
+      "id": "openrouter",
+      "kind": "openrouter",
+      "baseURL": "https://openrouter.ai/api/v1",
+      "apiKeyEnv": "OPENROUTER_API_KEY",
+      "priority": 30
+    }
+  ],
+  "refreshIntervalMs": 600000
+}
