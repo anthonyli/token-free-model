@@ -4,7 +4,7 @@
 
 本工具主要供个人自用。向他人提供服务前，请查看[隐私政策](../PRIVACY.md)，核实上游授权范围，明确告知使用者数据去向、留存方式和联系渠道。镜像内的 `/app/` 目录包含 `LICENSE`、`PRIVACY.md` 和 `THIRD_PARTY_NOTICES`。
 
-把发布包放在服务器的一个空目录中，执行 `tar -xzf tfm-0.0.1.tgz` 后进入 `package`，或直接进入源码根目录。服务器只需安装 Docker 和支持 `up --wait` 的 Docker Compose。
+在服务器上准备好 Docker 和支持 `up --wait` 的 Docker Compose。首次部署用 `git clone https://github.com/anthonyli/TFM.git` 获取源码，进入 `TFM` 目录后执行以下命令。
 
 ```sh
 sh deploy/up.sh

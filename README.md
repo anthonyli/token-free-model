@@ -2,7 +2,7 @@
 
 TFM（Token Free Model，中文名「Token 自由」）是一款**主要供个人自用**的开源模型网关。你可以在自己的设备或服务器上，用一个 API 管理本地模型和自己获授权的云端账号。
 
-[下载桌面版和服务器包](https://github.com/anthonyli/TFM/releases/latest) · [Magpie 插件](https://github.com/anthonyli/opencode-tfm-auth) · [服务器安装](deploy/README.md) · [隐私政策](PRIVACY.md)
+[从源码运行](#本机直接使用) · [Magpie 插件](https://github.com/anthonyli/opencode-tfm-auth) · [服务器安装](deploy/README.md) · [隐私政策](PRIVACY.md)
 
 使用 `auto` 时，额度不足或请求失败可能让同一段对话传给多个已启用的服务商。需要限制在本机时使用 `auto-local`，并检查本地推理服务是否向外转发。首次使用请阅读[隐私政策](PRIVACY.md)。
 
@@ -10,7 +10,15 @@ TFM（Token Free Model，中文名「Token 自由」）是一款**主要供个�
 
 ## 本机直接使用
 
-使用桌面应用或在项目根目录执行 `npm start`（Node.js 22.15+）。网关默认监听 `http://127.0.0.1:3426/v1`。新安装只需配置上游来源，不用再创建一把网关密钥。本机应用模型填 `auto`，API Key 可留空，必填时填 `local` 占位。先启用至少一个来源，详见[选择来源](#选择来源)。
+目前提供源码，桌面界面和图标仍在设计中。安装 Node.js 22.15+ 后，在终端执行以下命令。无需安装 npm 依赖。
+
+```sh
+git clone https://github.com/anthonyli/TFM.git
+cd TFM
+npm start
+```
+
+网关默认监听 `http://127.0.0.1:3426/v1`。新安装只需配置上游来源，不用再创建一把网关密钥。本机应用模型填 `auto`，API Key 可留空，必填时填 `local` 占位。先启用至少一个来源，详见[选择来源](#选择来源)。
 
 已有 `GATEWAY_API_KEY` 时保留原鉴权。桌面可开启「本机免 Key（仅本次）」，或在 `.env` 中设置 `GATEWAY_LOCAL_NO_KEY=1` 后重启。设置为 `0` 则必须提供网关密钥。SDK 的 HTTP 入口保持默认鉴权，显式传 `localNoKey: true` 并绑定回环地址才允许免密。
 
@@ -39,7 +47,7 @@ magpie plugin login tfm 1
 
 ## 直接部署到服务器
 
-网关独立运行，无需安装 Magpie 或打开桌面窗口。将发布包解压到新目录，在有 Docker Compose 的服务器上进入解压后的 `package` 目录，或直接在源码根目录执行以下命令。
+网关独立运行，无需安装 Magpie 或打开桌面窗口。在有 Docker Compose 的服务器上克隆仓库，进入源码根目录执行以下命令。
 
 ```sh
 sh deploy/up.sh
@@ -62,7 +70,7 @@ node bin/server.js plugin list
 
 ## 在 Mac 上运行
 
-从[发布页](https://github.com/anthonyli/TFM/releases/latest)下载 Apple 芯片版应用并解压，或从源码构建后打开 `dist/TFM.app`。MyGo 负责桌面窗口，网关复用电脑上的 Node.js 22.15+ 或 Bun 1.4.5+。应用采用临时签名，没有经过 Apple 公证。应用在项目的 dist 目录中使用项目根目录下的 `.env`，移到其他位置则使用 `~/Library/Application Support/TFM/.env`。也可以用 `TFM_HOME` 指定配置目录。应用不会打包密钥或模型文件。
+在 macOS 上安装 Go 1.27.3+ 后，在源码根目录执行 `npm run desktop:build`，再打开 `dist/TFM.app`。MyGo 负责桌面窗口，网关复用电脑上的 Node.js 22.15+ 或 Bun 1.4.5+。应用采用临时签名，没有经过 Apple 公证。应用在项目的 dist 目录中使用项目根目录下的 `.env`，移到其他位置则使用 `~/Library/Application Support/TFM/.env`。也可以用 `TFM_HOME` 指定配置目录。应用不会打包密钥或模型文件。
 
 首次配置可复制 `.env.example` 为 `.env`，只填所需的来源。已有文件请保留原文件并补需要的项。桌面端仅监听回环地址。修改环境变量后退出并重新打开应用。点击「同步模型」会更新模型列表，默认每 10 分钟同步一次。退出应用会关闭它启动的网关。
 
