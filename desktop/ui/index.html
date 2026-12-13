@@ -1,413 +1,133 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>token-free-model</title>
-<style>
-:root{color-scheme:light;--ink:#172824;--muted:#687672;--rule:#dfe6e2;--green:#087459;--paper:#f5f7f5}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);background:#fff}
-button{font:inherit;cursor:pointer;background:none;color:inherit;border:0;padding:0}
-button:disabled{opacity:.5;cursor:default}
-button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
-button:hover:not(:disabled){color:var(--green)}
-svg{height:17px;width:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-header,footer,.line,.source,.model,nav,.action,.name{display:flex;align-items:center}
-header,footer{justify-content:space-between;padding:0 26px}
-header{height:70px;border-bottom:1px solid var(--rule)}
-header .name{font-weight:650;font-size:18px;letter-spacing:-.6px;gap:10px;white-space:nowrap}
-header .name svg{width:31px;height:31px}
-.action{gap:7px;font-weight:500;font-size:13px;padding:7px 12px;background:white;border:1px solid #d5deda;box-shadow:0 1px 2px #00191109;border-radius:8px}
-#sync{min-width:92px;justify-content:center}
-#state{font-size:13px;color:var(--muted);gap:7px;margin-left:17px}
-.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#a4ada9;flex:none}
-.dot.ok{background:#11966b;box-shadow:0 0 0 3px #11966b14}
-.dot.warn{background:#c88931}
-main{display:grid;grid-template-columns:244px 1fr;height:calc(100vh - 112px);min-height:400px}
-aside{overflow:auto;background:var(--paper);border-right:1px solid var(--rule);padding:24px 14px;display:flex;flex-direction:column}
-aside .label{font-size:12px;letter-spacing:.5px;color:var(--muted);margin:0 12px 10px;font-weight:540}
-.source{gap:12px;text-align:left;padding:7px 13px;width:100%;border-radius:9px;margin-bottom:4px;flex:none}
-.source.active{background:#e0efe8;color:#06583f}
-.source:hover:not(.active){background:#edf0ed}
-.source strong{font-size:14px;font-weight:570;overflow-wrap:anywhere}
-.source small{color:#707d78;display:block;font-size:12px;margin-top:2px}
-.source .dot{margin-left:auto;margin-right:3px}
-.source svg{height:19px;width:19px}
-#sources{min-height:0;overflow-y:auto}
-#sideNote{margin:auto 11px 0;padding-top:18px;flex:none;font-size:12px;line-height:1.8;color:var(--muted)}
-#openDocs{gap:5px;margin-top:10px;color:var(--green);font-weight:550}
-#openDocs:hover{text-decoration:underline}
-#openDocs svg{height:15px;width:15px}
-#documents{width:min(680px,92vw);height:min(620px,90vh);padding:0;overflow:hidden;border:none;border-radius:14px;color:var(--ink);box-shadow:0 16px 60px #0c261d30}
-#documents[open]{display:flex;flex-direction:column}
-#documents::backdrop{background:#12262055}
-#docHeader{justify-content:space-between;padding:18px 26px 12px}
-#docTabs{gap:18px;padding:0 26px;border-bottom:1px solid var(--rule);color:var(--muted);font-size:13px}
-#docTabs button{padding:6px 0 10px;border-bottom:2px solid transparent}
-#docTabs button[aria-pressed=true]{border-color:var(--green);color:var(--green);font-weight:600}
-#docText{padding:21px 26px 26px;overflow:auto;overflow-wrap:anywhere;line-height:1.8}
-#docText:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
-#docText h1{font-size:21px}
-#docText h2{margin-top:22px;font-size:16px}
-#docText p,#docText li{margin-top:10px}
-#docText ul{padding-left:20px;margin:0}
-#docText code{background:var(--paper);border-radius:4px;padding:1px 4px}
-#docText pre{white-space:pre-wrap;margin:0;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace}
-section{padding:27px 30px;overflow:auto;min-width:0}
-h1,h2,p{margin:0}
-h1{font-size:23px;letter-spacing:-.8px;font-weight:650}
-h2{font-size:15px;font-weight:580}
-.sub{color:var(--muted);margin-top:7px;font-size:13px}
-code{font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
-.endpoint{margin:18px 0 28px;border-radius:9px;background:var(--paper);padding:11px 12px 11px 16px}
-.endpoint .line{gap:8px;flex-wrap:wrap}
-.endpoint>div:first-child{justify-content:space-between}
-.endpoint code{font-size:14px}
-.endpoint .action{padding:5px 9px;flex:none}
-#copy{min-width:96px;justify-content:center}
-#auth{margin-top:8px;color:var(--muted);font-size:12px}
-#authMode,#localMode{font-weight:550;color:var(--ink)}
-#localMode{display:flex;align-items:center;gap:6px}
-#localMode i{width:25px;height:15px;padding:2px;border-radius:12px;background:#89958f}
-#localMode i:after{content:"";display:block;width:11px;height:11px;border-radius:50%;background:white}
-#localMode[aria-checked="true"] i{background:var(--green)}
-#localMode[aria-checked="true"] i:after{transform:translateX(10px)}
-#connectNote{flex:1 1 214px}
-#filters{flex-wrap:wrap;gap:4px;font-size:12px;color:var(--muted)}
-#filters button{border-radius:6px;padding:4px 9px}
-#filters button[aria-pressed=true]{background:#e0efe8;color:#06583f;font-weight:550}
-#filters button:hover{background:var(--paper)}
-#rows{margin-top:10px;border-top:1px solid var(--rule)}
-.model{min-height:48px;justify-content:space-between;border-bottom:1px solid #e7ece9;gap:12px}
-.model code{line-height:1.6;padding:11px 0}
-.model span,.catalog{font-size:12px;color:var(--muted)}
-.model .types{margin-left:auto;max-width:42%;flex:none;text-align:right}
-.model .enabled{color:var(--green)}
-.model .status{min-width:44px;text-align:right;white-space:nowrap}
-.catalog{width:100%;justify-content:space-between;padding:12px 0;font-weight:550}
-.catalog+p{margin:0 0 8px}
-.titleRow{justify-content:space-between;gap:12px}
-#detail{margin-bottom:12px;overflow-wrap:anywhere}
-#count{font-size:13px;color:var(--muted)}
-#budget{font-size:13px;line-height:1.8;color:var(--green);margin:6px 0}
-footer{height:42px;font-size:12px;color:var(--muted);border-top:1px solid var(--rule);gap:20px}
-#event{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#time{flex:none}
-.empty{padding:30px 0;line-height:1.8;color:var(--muted)}
-@media(max-width:750px){main{grid-template-columns:185px 1fr}aside{padding:20px 7px}section{padding:20px}header,footer{padding:0 18px}.endpoint code{font-size:12px}}
-@media(max-width:450px){header>.line{flex-direction:column;align-items:flex-start}header .name{font-size:16px;gap:8px}header .name svg{width:26px;height:26px}#state{margin-left:34px;font-size:12px}}
-</style>
+<link rel="stylesheet" href="style.css">
+</head>
 <body>
-<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
-<symbol id="refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1.4 5M20 4v7h-7"/></symbol>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M3.5 11a8.5 8.5 0 0 1 14.6-5L21 9m0-6v6h-6m5.5 4a8.5 8.5 0 0 1-14.6 5L3 15m0 6v-6h6"/></symbol>
 <symbol id="duplicate" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
-<symbol id="open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4 10 14M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></symbol>
+<symbol id="open" viewBox="0 0 24 24"><path d="M7 17 18 6M7 6h11v11"/></symbol>
 <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM9 12l2 2 4-5"/></symbol>
-<symbol id="machine" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3M8 21h8"/></symbol>
+<symbol id="machine" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M20.6 14.7A9 9 0 0 1 9.3 3.4a9 9 0 1 0 11.3 11.3Z"/></symbol>
 <symbol id="cloud" viewBox="0 0 24 24"><path d="M18 18H6a4.5 4.5 0 0 1-.4-9A6.6 6.6 0 0 1 18 10a4 4 0 1 1 0 8Z"/></symbol>
-<symbol id="list" viewBox="0 0 24 24"><path d="M3 6h2m4 0h12M3 12h2m4 0h12M3 18h2m4 0h12"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+<symbol id="link" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 1 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 1 0 7 7l1.5-1.5"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m12 11 8-8m-3 3 3 3m-6 0 2 2"/></symbol>
+<symbol id="switch" viewBox="0 0 24 24"><path d="M4 7h16l-4-4m4 14H4l4 4"/></symbol>
 </svg>
-<header>
-<div class="line">
-<div class="name"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#075b46" stroke="none"/><path d="M8 10h16M16 10v13" stroke="white" stroke-width="2.6"/><circle cx="24" cy="10" r="2.8" fill="#a0fbbe" stroke="none"/></svg>token-free-model</div>
-<div id="state" class="line"><i class="dot"></i><span>正在启动</span></div></div>
-<button class="action" id="sync" disabled><svg><use href="#refresh"/></svg><span>同步模型</span></button>
-</header>
-<main>
-<aside><div class="label">模型来源</div><div id="sources"></div>
-<div id="sideNote">应用可用 <code>auto</code> 自动切换来源。<br>仅用本地请选 <code>auto-local</code>。
-<button id="openDocs" class="line" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#shield"/></svg>隐私与许可</button>
-</div></aside>
-<section>
-<h1 id="heading">模型网关</h1>
-<p class="sub" id="hint">正在获取本地和云端模型目录…</p>
-<div class="endpoint">
-<div class="line">
-<code id="url">等待网关启动</code>
-<div class="line">
-<button class="action" id="copy" disabled><svg><use href="#duplicate"/></svg><span>复制地址</span></button>
-<button class="action" id="magpie" disabled><svg><use href="#open"/></svg>添加到 Magpie</button>
-</div>
-</div>
-<div class="line" id="auth" hidden>
-<button id="localMode" role="switch" aria-checked="false" hidden><i aria-hidden="true"></i>本机免 Key（仅本次）</button>
-<span id="authMode"></span><span id="connectNote" role="status"></span>
-</div>
-</div>
-<div class="line titleRow"><h2>模型目录</h2><span id="count"></span></div>
-<div id="detail" class="sub"></div>
-<div id="access" hidden style="margin-bottom:18px">
-<p class="sub" id="note"></p>
-<button class="action" id="toggle" style="margin-top:10px" hidden></button>
-</div>
-<div id="budget"></div>
-<div id="filters" class="line" role="group" aria-label="按模型输出类型筛选" hidden></div>
-<div id="rows"></div>
-</section>
+<aside>
+  <picture class="brand">
+    <source media="(prefers-color-scheme: dark)" srcset="brand/wordmark-dark.svg">
+    <img src="brand/wordmark.svg" alt="token-free-model">
+  </picture>
+  <nav aria-label="主导航">
+    <button data-page="cloud" aria-current="page"><svg><use href="#cloud"/></svg>免费渠道</button>
+    <button data-page="local"><svg><use href="#machine"/></svg>本地模型</button>
+    <button data-page="models"><svg><use href="#box"/></svg>模型目录</button>
+    <button data-page="connect"><svg><use href="#link"/></svg>应用接入</button>
+  </nav>
+  <div class="side-end">
+    <div class="theme" role="radiogroup" aria-label="外观主题">
+      <label title="浅色">
+        <input type="radio" name="theme" value="light" aria-label="浅色">
+        <span><svg aria-hidden="true"><use href="#sun"/></svg><span>浅色</span></span>
+      </label>
+      <label title="深色">
+        <input type="radio" name="theme" value="dark" aria-label="深色">
+        <span><svg aria-hidden="true"><use href="#moon"/></svg><span>深色</span></span>
+      </label>
+      <label title="跟随系统">
+        <input type="radio" name="theme" value="system" aria-label="跟随系统" checked>
+        <span><svg aria-hidden="true"><use href="#machine"/></svg><span>跟随系统</span></span>
+      </label>
+    </div>
+    <button id="openDocs" aria-haspopup="dialog"><svg><use href="#shield"/></svg>隐私政策</button>
+    <div class="gateway">
+      <button id="state" title="查看应用接入"><i class="dot"></i><span>正在启动</span></button>
+      <button id="shortCopy" class="icon" aria-label="复制完整 API 地址" title="复制完整 API 地址" disabled><svg><use href="#duplicate"/></svg></button>
+      <code id="shortURL"></code>
+    </div>
+  </div>
+</aside>
+<main id="main">
+  <header>
+    <h1 id="heading">免费渠道</h1>
+    <p id="hint">接入多个渠道后，额度用完会自动切换。</p>
+    <div class="headerActions">
+      <button class="button" id="sync" disabled><svg><use href="#refresh"/></svg><span>同步模型</span></button>
+    </div>
+  </header>
+  <div id="notice" class="note" role="status" hidden></div>
+  <section id="cloudPage" aria-label="云端渠道"></section>
+  <section id="localPage" aria-label="本地服务" hidden></section>
+  <section id="modelsPage" hidden>
+    <div class="tools">
+      <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索模型名称或 ID" aria-label="搜索模型名称或 ID" autocomplete="off"></label>
+      <select id="provider" aria-label="按渠道筛选"></select>
+      <label class="check"><input id="onlyEnabled" type="checkbox">仅已启用</label>
+    </div>
+    <div class="filters" id="filters" role="group" aria-label="按输出类型筛选"></div>
+    <div id="channelDetail"></div>
+    <div id="rows"></div>
+  </section>
+  <section id="connectPage" hidden>
+    <h2>本机 API</h2>
+    <div class="panel">
+      <div class="pair"><span>接口地址</span><code id="url">等待启动</code><button id="copy" class="button"><svg><use href="#duplicate"/></svg>复制地址</button></div>
+      <div class="pair"><span>默认模型</span><code>auto</code><small>额度不足时自动切换</small></div>
+      <div class="pair"><span>仅用本地</span><code>auto-local</code><small>仅在本地来源中选择</small></div>
+      <div class="pair"><span>访问方式</span><span id="authMode"></span><button id="localMode" role="switch" aria-checked="false" hidden><i></i>本机免 Key（仅本次）</button></div>
+    </div>
+    <p class="caption" id="connectNote"></p>
+    <h2>接入 Magpie</h2>
+    <div class="panel inset">
+      <button class="button primary" id="magpie"><svg><use href="#open"/></svg>添加到 Magpie</button>
+      <p>也可以在 Magpie 添加插件 <code>github:anthonyli/token-free-model-plugin</code>。两种接入方式任选其一。</p>
+    </div>
+    <h2>最近请求</h2><p id="event">暂无请求</p>
+  </section>
 </main>
-<footer><span id="event">等待应用请求</span><span id="time">尚未同步</span></footer>
-<dialog id="documents" aria-labelledby="docTitle">
-<div id="docHeader" class="line">
-<h2 id="docTitle">隐私与许可</h2>
-<form method="dialog"><button class="action" autofocus>关闭</button></form>
-</div>
-<div id="docTabs" class="line" role="group" aria-label="选择文档">
-<button data-doc="privacy">隐私政策</button>
-<button data-doc="license">Apache 2.0</button>
-<button data-doc="thirdParty">第三方声明</button>
-</div>
-<article id="docText" tabindex="0" aria-label="文档正文"></article>
+<div id="toast" role="status" hidden></div>
+<dialog id="editor" aria-labelledby="editTitle">
+  <form id="editorForm">
+    <div class="dialogHeader"><div id="editMark"></div><h2 id="editTitle"></h2><button type="button" id="dismiss" class="icon" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+    <p id="editHint"></p>
+    <div id="fields">
+      <div class="fieldTitle"><label for="secret">API Key</label><button type="button" class="external" id="getKey">申请 Key<svg><use href="#open"/></svg></button></div>
+      <input type="password" id="secret" placeholder="粘贴平台提供的 API Key" autocomplete="new-password" autocapitalize="off" spellcheck="false" maxlength="4096">
+      <div id="allowance">
+        <label class="fieldTitle" for="modelsInput">模型 ID</label>
+        <input id="modelsInput" placeholder="填写平台上的完整模型 ID，多个用逗号分隔" autocomplete="off" spellcheck="false">
+        <label class="fieldTitle" for="daily">每日请求上限</label>
+        <input id="daily" type="number" min="1" step="1" placeholder="按账号的免费额度设置" inputmode="numeric">
+        <small>只限制网关请求次数。请先在平台确认免费额度和计费设置。</small>
+      </div>
+    </div>
+    <label class="check" id="confirmLabel" hidden><input type="checkbox" id="confirmUse"><span id="confirmText"></span></label>
+    <p id="storage" class="caption"></p>
+    <p id="formError" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="remove" id="remove" hidden>移除配置</button>
+      <button type="button" class="button" id="cancel">取消</button>
+      <button type="submit" class="button primary" id="save">保存并启用</button>
+    </div>
+  </form>
 </dialog>
-<script>
-const $=id=>document.getElementById(id);
-const call=(op,...args)=>window.mygo.call('Gateway.'+op,...args);
-const names={local:'本地服务',ollama:'Ollama',lmstudio:'LM Studio',agnes:'Agnes',openrouter:'OpenRouter',kilo:'Kilo',nvidia:'NVIDIA',groq:'Groq',modelscope:'ModelScope',gemini:'Gemini',siliconflow:'硅基流动',trial:'试用账号',ark:'火山方舟',workbuddy:'WorkBuddy','workbuddy-ai':'WorkBuddy AI',cline:'Cline'};
-const nameOf=p=>Object.hasOwn(names,p)?names[p]:p;
-const time=ms=>new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
-const element=(tag,text,cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el};
-// Recognize only the few Markdown constructs used in the bundled policy.
-// All document content enters the DOM as plain text, including raw HTML.
-function renderPolicy(text){
-  const fragment=document.createDocumentFragment();
-  let list;
-  for(const line of text.split(/\r?\n/)){
-    if(!line.trim()){list=null;continue}
-    const prefix=line.match(/^(?:##?|-) /)?.[0]||'';
-    const tag=({'# ':'h1','## ':'h2','- ':'li'})[prefix]||'p';
-    if(tag!=='li')list=null;
-    else if(!list){list=element('ul','');fragment.append(list)}
-    const block=element(tag,''),body=line.slice(prefix.length);
-    let offset=0;
-    for(const m of body.matchAll(/\*\*([^*]+)\*\*|`([^`]+)`/g)){
-      block.append(body.slice(offset,m.index),m[1]?element('strong',m[1]):element('code',m[2]));
-      offset=m.index+m[0].length;
-    }
-    block.append(body.slice(offset));
-    (list||fragment).append(block);
-  }
-  return fragment;
-}
-let docRequest=0;
-async function showDocument(kind){
-  const request=++docRequest,body=$('docText');
-  for(const btn of $('docTabs').children)btn.setAttribute('aria-pressed',String(btn.dataset.doc===kind));
-  body.textContent='正在读取…';
-  body.scrollTop=0;
-  try{
-    const text=await call('ReadDocument',kind);
-    if(request===docRequest)body.replaceChildren(kind==='privacy'?renderPolicy(text):element('pre',text));
-  }catch{
-    if(request===docRequest)body.textContent='无法读取应用内的文档，请检查安装包是否完整。';
-  }
-}
-for(const btn of $('docTabs').children)btn.onclick=()=>showDocument(btn.dataset.doc);
-$('openDocs').onclick=()=>{
-  $('documents').showModal();
-  showDocument('privacy');
-};
-const local=s=>['ollama','lmstudio','local'].includes(s.kind);
-function availability(s){
-  if(s.refreshError)return local(s)?'未连接':'同步失败';
-  if(s.catalogOnly)return '未启用';
-  if(s.quota&&!s.quota.allowed)return ({expired:'已过期',unavailable:'计数不可用'})[s.quota.reason]||'额度已用完';
-  if(s.cooldownUntil>Date.now())return '冷却至 '+time(s.cooldownUntil);
-  if(!s.enabledModels.length)return s.modelTypes?.length?'暂无可调用模型':'暂无模型';
-  return '';
-}
-const outputs={text:'文本',image:'图片',video:'视频',audio:'音频',embedding:'向量',rerank:'重排',unknown:'未分类'};
-const inputs={image:'可识图',video:'视频输入',audio:'音频输入'};
-let outputFilter='',catalogOpen=false;
-function modelRows(source){
-  const enabled=new Set(source.enabledModels),candidates=new Set(source.catalogModels);
-  const info=new Map((source.modelTypes??[]).map(m=>[m.id,m]));
-  return Array.from(new Set([...enabled,...candidates,...info.keys()]),id=>{
-    const m=info.get(id);
-    const types=Object.keys(outputs).filter(key=>m?.outputs?.includes(key));
-    if(!types.length)types.push('unknown');
-    const features=Object.keys(inputs).filter(key=>m?.inputs?.includes(key)).map(key=>inputs[key]);
-    const chat=types.includes('text')||types.includes('unknown');
-    const active=chat&&!source.catalogOnly&&enabled.has(id);
-    return {source,id,types,features,active,candidate:!active&&chat&&candidates.has(id)};
-  });
-}
-function drawModels(models,chosen){
-  const tabs=$('filters'),rows=$('rows');
-  const types=Object.keys(outputs).filter(key=>models.some(m=>m.types.includes(key)));
-  if(!types.includes(outputFilter))outputFilter='';
-  tabs.hidden=!models.length;
-  tabs.replaceChildren(element('span','输出'));
-  for(const key of ['',...types]){
-    const btn=element('button',outputs[key]||'全部');
-    btn.setAttribute('aria-pressed',String(key===outputFilter));
-    btn.onclick=()=>{
-      outputFilter=key;
-      catalogOpen=!!key;
-      drawModels(models,chosen);
-    };
-    tabs.append(btn);
-  }
-  const matches=outputFilter?models.filter(m=>m.types.includes(outputFilter)):models;
-  const active=matches.filter(m=>m.active);
-  const pending=matches.filter(m=>m.candidate);
-  const catalog=matches.filter(m=>!m.active&&!m.candidate);
-  $('count').textContent=matches.length+' 个模型 · '+active.length+' 个已启用';
-  rows.replaceChildren();
-  function append({source,id,types,features,active,candidate}){
-    const row=element('div','','model'),available=availability(source);
-    const state=active?(available||(local(source)?'本地':'云端')):candidate?'未启用':'仅目录';
-    const labels=[types.map(k=>outputs[k]).join(' / '),...features];
-    row.append(element('code',source.provider+'/'+id),element('span',labels.join(' · '),'types'),
-      element('span',state,'status'+(active&&!available?' enabled':'')));
-    rows.append(row);
-  }
-  active.forEach(append);
-  pending.forEach(append);
-  if(catalog.length){
-    const toggle=element('button','','line catalog');
-    toggle.setAttribute('aria-expanded',String(catalogOpen));
-    toggle.append(element('span','仅目录 · '+catalog.length+' 个模型'),element('span',catalogOpen?'收起 ↑':'展开 ↓'));
-    toggle.onclick=()=>{catalogOpen=!catalogOpen;drawModels(models,chosen)};
-    rows.append(toggle);
-    if(catalogOpen){
-      rows.append(element('p','以下模型仅供查看，未接入聊天网关。价格与使用权限请向服务商确认。','sub'));
-      catalog.forEach(append);
-    }
-  }
-  if(!models.length)rows.append(element('p',chosen&&local(chosen)?'启动本地模型服务并加载聊天模型，然后点击「同步模型」。':'请检查服务连接和 .env 中的密钥，修改配置后重新打开应用。','empty'));
-}
-let selected='',last='',refreshing=false,previousRefresh;
-let opening=false,modePending=false;
-function showAccess(data){
-  const ready=data.status==='ready',noKey=data.localNoKey===true;
-  $('auth').hidden=!ready;
-  $('magpie').disabled=!ready||opening||modePending;
-  $('localMode').hidden=data.canToggleLocalNoKey!==true;
-  $('localMode').disabled=!ready||opening||modePending;
-  $('localMode').setAttribute('aria-checked',String(noKey));
-  $('authMode').hidden=!$('localMode').hidden;
-  $('authMode').textContent=noKey?'本机免 Key':'需要网关 Key';
-  $('connectNote').textContent=noKey?'本机应用可直接访问。Magpie 中的 local 仅为占位值。':'在 Magpie 的添加窗口中粘贴网关 Key。';
-}
-function render(data){
-  const ready=data.status==='ready';
-  $('state').lastElementChild.textContent=ready?'运行中':data.status==='error'?'已停止':'正在启动';
-  $('state').firstElementChild.className='dot '+(ready?'ok':'');
-  $('copy').disabled=!ready;
-  showAccess(data);
-  $('sync').disabled=!ready||refreshing;
-  if(!ready){
-    if(data.status==='error'){
-      $('hint').textContent=data.message||'无法连接网关，请检查配置。';
-      $('url').textContent='网关未运行';
-      $('access').hidden=true;
-      $('filters').hidden=true;
-      for(const id of ['sources','rows','detail','budget','count'])$(id).replaceChildren();
-    }
-    return;
-  }
-  const all=data.sources.filter(s=>!s.catalogOnly),more=data.sources.filter(s=>s.catalogOnly);
-  const chosen=data.sources.find(s=>s.provider===selected);
-  const targets=chosen?[chosen]:data.sources;
-  $('url').textContent=data.baseURL;
-  $('heading').textContent=chosen?nameOf(chosen.provider):'模型网关';
-  $('hint').textContent=chosen?(local(chosen)?'本地服务 · '+chosen.provider:'云端 API · '+chosen.provider):'应用共用下方地址。使用 auto 时，额度耗尽会自动尝试下一个可用来源。';
-  $('time').textContent='上次同步  '+time(data.refreshedAt);
-  previousRefresh=data.refreshedAt;
-  const event=data.lastEvent;
-  const action={attempt:'请求中',attempt_failed:'尝试失败',completed:'已完成',quota_skipped:'跳过受限来源',stream_failed:'流式中断'};
-  $('event').textContent=event?[time(event.at),action[event.type]||event.type,event.model||event.provider].join('  ·  '):'等待应用请求';
-  $('detail').textContent=chosen?(chosen.refreshError||(chosen.catalogOnly?'':availability(chosen))):'';
-  let note='';
-  if(chosen?.provider==='nvidia')note='NVIDIA 免费 API 仅用于内部测试和评估。请勿发送个人或机密数据。'+(chosen.catalogOnly?'在 .env 配置 NVIDIA_API_KEY 和 NVIDIA_TRIAL=1，重启后生效。':'');
-  if(chosen?.provider==='openrouter'&&chosen.catalogOnly)note='在 .env 配置 OPENROUTER_API_KEY 并重启。网关只选取明确标为免费且价格为零的聊天模型。';
-  if(chosen?.provider==='kilo')note='免密钥试用。启用后，auto 可能把请求发给 Kilo。部分模型会记录输入和输出，请勿发送个人或机密数据。';
-  $('access').hidden=!note;
-  $('note').textContent=note;
-  $('toggle').hidden=selected!=='kilo'||!data.sessionKilo;
-  $('toggle').textContent=chosen?.catalogOnly?'本次运行允许 Kilo 备用':'停止使用 Kilo';
-  $('toggle').onclick=async()=>{
-    try{await call('SetKilo',chosen.catalogOnly)}catch{$('event').textContent='切换未成功，请检查配置'}
-  };
-  const budget=chosen?.quota;
-  const labels={dailyRequests:'今日',monthlyRequests:'本月',totalRequests:'累计'};
-  const parts=Object.entries(budget?.remaining||{}).map(([k,v])=>labels[k]+'剩余 '+v+' 次');
-  if(budget?.expiresAt)parts.push('到期 '+new Date(budget.expiresAt).toLocaleString('zh-CN'));
-  $('budget').textContent=parts.length?'网关记录  ·  '+parts.join('  ·  '):'';
-  $('sources').replaceChildren();
-  for(const s of [null,...all,...more]){
-    if(s&&s===more[0]){
-      const title=element('div','其他模型目录','label');
-      title.style.marginTop='16px';
-      $('sources').append(title);
-    }
-    const id=s?.provider||'',current=selected===id;
-    const btn=element('button','','source'+(current?' active':''));
-    btn.setAttribute('aria-pressed',String(current));
-    btn.innerHTML='<svg><use href="#'+(!s?'list':local(s)?'machine':'cloud')+'"/></svg>';
-    const text=element('div',''),reason=s?availability(s):'';
-    text.append(element('strong',s?nameOf(id):'全部来源'),element('small',s?(s.catalogOnly&&!s.refreshError?(s.catalogModels??[]).length+' 个候选 · 未启用':reason||s.enabledModels.length+' 个模型'):all.filter(a=>!availability(a)).length+' / '+all.length+' 个来源可用'));
-    btn.append(text);
-    if(s)btn.append(element('i','','dot '+(!reason?'ok':s.enabledModels.length?'warn':'')));
-    btn.onclick=()=>{selected=id;outputFilter='';catalogOpen=false;render(data)};
-    $('sources').append(btn);
-  }
-  drawModels(targets.flatMap(modelRows),chosen);
-}
-$('copy').onclick=async()=>{
-  try{await call('CopyBaseURL');$('copy').lastElementChild.textContent='已复制'}
-  catch{$('copy').lastElementChild.textContent='复制失败'}
-  setTimeout(()=>$('copy').lastElementChild.textContent='复制地址',1500);
-};
-$('magpie').onclick=async()=>{
-  opening=true;
-  $('magpie').disabled=$('localMode').disabled=true;
-  try{await call('AddToMagpie')}
-  catch{$('connectNote').textContent='无法打开 Magpie，请确认已安装或复制地址手动添加。'}
-  finally{
-    opening=false;
-    $('magpie').disabled=$('localMode').disabled=$('copy').disabled;
-  }
-};
-$('localMode').onclick=async()=>{
-  const next=$('localMode').getAttribute('aria-checked')!=='true';
-  modePending=true;
-  $('magpie').disabled=$('localMode').disabled=true;
-  try{
-    await call('SetLocalNoKey',next);
-    for(let i=0;i<20;i++){
-      const state=await call('Snapshot');
-      if(state.status!=='ready'||state.localNoKey===next){
-        modePending=false;
-        showAccess(state);
-        return;
-      }
-      await new Promise(resolve=>setTimeout(resolve,100));
-    }
-    throw Error();
-  }catch{
-    modePending=false;
-    $('magpie').disabled=$('localMode').disabled=$('copy').disabled;
-    $('connectNote').textContent='切换未成功，请检查网关状态。';
-  }
-};
-function done(){
-  refreshing=false;$('sync').disabled=false;$('sync').lastElementChild.textContent='同步模型';
-}
-$('sync').onclick=async()=>{
-  refreshing=true;$('sync').disabled=true;$('sync').lastElementChild.textContent='同步中…';
-  try{await call('Refresh')}catch{done();$('event').textContent='无法发起同步'}
-};
-async function poll(){
-  try{
-    const data=await call('Snapshot');
-    if(refreshing&&data.refreshedAt!==previousRefresh)done();
-    const key=JSON.stringify(data);
-    if(last!==key){render(data);last=key}
-  }catch{$('hint').textContent='无法读取本地网关状态，正在重试…'}
-  setTimeout(poll,1000);
-}
-poll();
-</script>
-</body>
-</html>
+<dialog id="documents" aria-labelledby="docTitle">
+  <div id="docHeader" class="dialogHeader"><h2 id="docTitle">隐私政策</h2>
+    <form method="dialog"><button class="icon" aria-label="关闭"><svg><use href="#close"/></svg></button></form>
+  </div>
+  <article id="docText" tabindex="0" autofocus aria-label="隐私政策正文"></article>
+</dialog>
+<script src="app.js"></script>
+<script src="documents.js"></script>
+</body></html>

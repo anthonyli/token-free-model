@@ -1,0 +1,352 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// These IDs and flags match the desktop presets in src/presets.js. URLs and
+// environment variable names cannot be supplied by the WebView.
+var providerURLs = map[string]string{
+	"openrouter":  "https://openrouter.ai/settings/keys",
+	"agnes":       "https://platform.agnes-ai.com/",
+	"nvidia":      "https://build.nvidia.com/settings/api-keys",
+	"ark":         "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
+	"groq":        "https://console.groq.com/keys",
+	"gemini":      "https://aistudio.google.com/apikey",
+	"siliconflow": "https://cloud.siliconflow.cn/account/ak",
+	"modelscope":  "https://modelscope.cn/my/myaccesstoken",
+}
+
+func (g *Gateway) OpenProvider(id string) error {
+	link, ok := providerURLs[id]
+	if !ok {
+		return errors.New("未知供应商")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if exec.CommandContext(ctx, "/usr/bin/open", link).Run() != nil {
+		return errors.New("无法打开供应商网站")
+	}
+	return nil
+}
+
+type providerEntry struct {
+	Key    string `json:"key"`
+	Models string `json:"models,omitempty"`
+	Daily  string `json:"daily,omitempty"`
+}
+
+func needsBudget(id string) bool {
+	return id != "openrouter" && id != "agnes" && id != "nvidia"
+}
+
+func normalizeEntry(id string, p providerEntry) (providerEntry, error) {
+	if _, ok := providerURLs[id]; !ok {
+		return providerEntry{}, errors.New("未知供应商")
+	}
+	p.Key = strings.TrimSpace(p.Key)
+	if p.Key == "" || len(p.Key) > 4096 || strings.IndexFunc(p.Key, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
+		return providerEntry{}, errors.New("请填写不含空格或换行的 API Key")
+	}
+	p.Models = strings.TrimSpace(p.Models)
+	p.Daily = strings.TrimSpace(p.Daily)
+	if !needsBudget(id) {
+		if p.Models != "" || p.Daily != "" {
+			return providerEntry{}, errors.New("此供应商由预设管理模型和预算")
+		}
+		return p, nil
+	}
+	count, err := strconv.ParseUint(p.Daily, 10, 53)
+	if err != nil || count < 1 {
+		return providerEntry{}, errors.New("每日请求上限必须是正整数")
+	}
+	p.Daily = strconv.FormatUint(count, 10)
+	ids := strings.FieldsFunc(p.Models, func(r rune) bool { return r == ',' || r == '，' || r == '\n' || r == '\r' })
+	if len(ids) == 0 || len(p.Models) > 16384 {
+		return providerEntry{}, errors.New("请填写模型 ID，多个模型用逗号分隔")
+	}
+	seen := map[string]bool{}
+	for i, m := range ids {
+		m = strings.TrimSpace(m)
+		if m == "" || len(m) > 512 || seen[m] || strings.IndexFunc(m, unicode.IsSpace) >= 0 || strings.IndexFunc(m, unicode.IsControl) >= 0 {
+			return providerEntry{}, errors.New("模型 ID 无效或重复")
+		}
+		if m == p.Key {
+			return providerEntry{}, errors.New("请勿在模型 ID 中填写密钥")
+		}
+		seen[m] = true
+		ids[i] = m
+	}
+	p.Models = strings.Join(ids, ",")
+	return p, nil
+}
+
+// Ask the selected runtime to parse .env with exactly the flags used for the
+// gateway. Only presence flags come back, never keys or other variable values.
+type externalSettings map[string]bool
+
+func probeExternal(ctx context.Context, cmd *exec.Cmd) (externalSettings, error) {
+	const probe = `
+const flags = {};
+for (const [k,v] of Object.entries(process.env)) {
+  if (!v || (k !== 'GATEWAY_CONFIG' && !/^(OPENROUTER|AGNES|NVIDIA|ARK|GROQ|GEMINI|SILICONFLOW|MODELSCOPE)_(API_KEY|MODELS|DAILY|MONTHLY|TOTAL|EXPIRES_AT|TRIAL)$/.test(k))) continue;
+  flags[k] = true;
+  if (k.endsWith('_TRIAL')) flags[k+'_ON'] = v === '1';
+}
+process.stdout.write(JSON.stringify(flags));`
+	check, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	// The last two arguments are the gateway entry point and --desktop.
+	args := append([]string{}, cmd.Args[1:len(cmd.Args)-2]...)
+	p := exec.CommandContext(check, cmd.Path, append(args, "--eval", probe)...)
+	p.Dir, p.Env = cmd.Dir, cmd.Env
+	body, err := p.Output()
+	var flags externalSettings
+	if err != nil || json.Unmarshal(body, &flags) != nil || flags == nil {
+		return nil, errors.New("无法检查环境变量，请检查 .env 和运行环境")
+	}
+	return flags, nil
+}
+
+func (env externalSettings) external(id string) bool {
+	prefix := strings.ToUpper(id)
+	return env[prefix+"_API_KEY"] || needsBudget(id) && (env[prefix+"_MODELS"] || env[prefix+"_DAILY"]) ||
+		(id == "ark" || id == "nvidia") && env[prefix+"_TRIAL"] && !env[prefix+"_TRIAL_ON"]
+}
+
+func (env externalSettings) enabled(id string) bool {
+	prefix := strings.ToUpper(id)
+	if !env[prefix+"_API_KEY"] || ((id == "ark" || id == "nvidia") && !env[prefix+"_TRIAL_ON"]) {
+		return false
+	}
+	return !needsBudget(id) || env[prefix+"_MODELS"] && (env[prefix+"_DAILY"] || env[prefix+"_MONTHLY"] || env[prefix+"_TOTAL"] || env[prefix+"_EXPIRES_AT"])
+}
+
+const providersFile = "providers.local.json"
+
+var errStorage = errors.New("无法读写桌面供应商配置，请检查 providers.local.json 和目录权限")
+
+// Match src/data-directory.js so adding a desktop key never hides old budgets.
+func providerDir(work string, create bool) (*os.Root, error) {
+	root, err := os.OpenRoot(work)
+	if err != nil {
+		return nil, errStorage
+	}
+	defer root.Close()
+	name := ".tfm"
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		if old, e := root.Lstat(".open-free-llm"); e == nil && old.IsDir() {
+			name, info, err = ".open-free-llm", old, nil
+		} else if e != nil && !errors.Is(e, fs.ErrNotExist) {
+			return nil, errStorage
+		} else if !create {
+			return nil, nil
+		} else {
+			if err = root.Mkdir(name, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return nil, errStorage
+			}
+			info, err = root.Lstat(name)
+		}
+	}
+	if err != nil || !info.IsDir() {
+		return nil, errStorage
+	}
+	dir, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, errStorage
+	}
+	if current, err := dir.Stat("."); err != nil || !os.SameFile(info, current) {
+		dir.Close()
+		return nil, errStorage
+	}
+	return dir, nil
+}
+
+type providerEntries map[string]providerEntry
+
+func readProviders(work string) (providerEntries, error) {
+	entries := providerEntries{}
+	dir, err := providerDir(work, false)
+	if err != nil || dir == nil {
+		return entries, err
+	}
+	defer dir.Close()
+	info, err := dir.Lstat(providersFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return entries, nil
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 1<<20 {
+		return nil, errStorage
+	}
+	f, err := dir.Open(providersFile)
+	if err != nil {
+		return nil, errStorage
+	}
+	defer f.Close()
+	if opened, e := f.Stat(); e != nil || !os.SameFile(info, opened) {
+		return nil, errStorage
+	}
+	b, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if err != nil || len(b) > 1<<20 {
+		return nil, errStorage
+	}
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&entries) != nil || entries == nil || decoder.Decode(new(any)) != io.EOF {
+		return nil, errStorage
+	}
+	for id, p := range entries {
+		normal, e := normalizeEntry(id, p)
+		if e != nil {
+			return nil, errStorage
+		}
+		entries[id] = normal
+	}
+	return entries, nil
+}
+
+func writeProviders(work string, entries providerEntries) error {
+	dir, err := providerDir(work, true)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if len(entries) == 0 {
+		if dir.Remove(providersFile) != nil {
+			return errStorage
+		}
+		return nil
+	}
+	temp := ".providers-" + rand.Text() + ".local.json"
+	f, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return errStorage
+	}
+	defer dir.Remove(temp)
+	err = json.NewEncoder(f).Encode(entries)
+	if cerr := f.Close(); err != nil || cerr != nil || dir.Rename(temp, providersFile) != nil {
+		return errStorage
+	}
+	return nil
+}
+
+func configureProviders(ctx context.Context, cmd *exec.Cmd) error {
+	entries, readErr := readProviders(cmd.Dir)
+	if readErr == nil && len(entries) == 0 {
+		return nil
+	}
+	env, err := probeExternal(ctx, cmd)
+	if err != nil || env["GATEWAY_CONFIG"] {
+		return err
+	}
+	if readErr != nil {
+		return readErr
+	}
+	for id, p := range entries {
+		if env.external(id) {
+			continue
+		}
+		prefix := strings.ToUpper(id)
+		cmd.Env = append(cmd.Env, prefix+"_API_KEY="+p.Key)
+		if needsBudget(id) {
+			cmd.Env = append(cmd.Env, prefix+"_MODELS="+p.Models, prefix+"_DAILY="+p.Daily)
+		}
+		if id == "ark" || id == "nvidia" {
+			cmd.Env = append(cmd.Env, prefix+"_TRIAL=1")
+		}
+	}
+	return nil
+}
+
+func loadSettings() (string, externalSettings, providerEntries, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cmd, err := gatewayCommand(ctx)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	env, err := probeExternal(ctx, cmd)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	entries, err := readProviders(cmd.Dir)
+	return cmd.Dir, env, entries, err
+}
+
+func (g *Gateway) ProviderSettings() (map[string]any, error) {
+	g.settingsMu.Lock()
+	defer g.settingsMu.Unlock()
+	_, env, entries, err := loadSettings()
+	if err != nil {
+		return nil, err
+	}
+	custom := env["GATEWAY_CONFIG"]
+	view := map[string]any{}
+	for id := range providerURLs {
+		entry, managed := entries[id]
+		external := env.external(id)
+		view[id] = map[string]any{
+			"hasKey":  managed || env[strings.ToUpper(id)+"_API_KEY"],
+			"managed": managed, "external": external,
+			"models": entry.Models, "daily": entry.Daily,
+			"enabled": !custom && (managed && !external || env.enabled(id)),
+		}
+	}
+	return map[string]any{"custom": custom, "providers": view}, nil
+}
+
+func (g *Gateway) SaveProvider(id, key, models, daily string) error {
+	return g.changeProvider(id, providerEntry{Key: key, Models: models, Daily: daily}, false)
+}
+
+func (g *Gateway) RemoveProvider(id string) error {
+	return g.changeProvider(id, providerEntry{}, true)
+}
+
+func (g *Gateway) changeProvider(id string, p providerEntry, remove bool) error {
+	if _, ok := providerURLs[id]; !ok {
+		return errors.New("未知供应商")
+	}
+	g.settingsMu.Lock()
+	defer g.settingsMu.Unlock()
+	work, env, entries, err := loadSettings()
+	if err != nil {
+		return err
+	}
+	if remove {
+		if _, ok := entries[id]; !ok {
+			return errors.New("没有可移除的桌面配置")
+		}
+		delete(entries, id)
+	} else {
+		if env["GATEWAY_CONFIG"] || env.external(id) {
+			return errors.New("该来源由自定义配置或环境变量管理")
+		}
+		if p.Key == "" {
+			p.Key = entries[id].Key
+		}
+		normal, err := normalizeEntry(id, p)
+		if err != nil {
+			return err
+		}
+		entries[id] = normal
+	}
+	if err = writeProviders(work, entries); err != nil {
+		return err
+	}
+	g.restart()
+	return nil
+}

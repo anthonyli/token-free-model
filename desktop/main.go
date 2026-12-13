@@ -36,23 +36,16 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{last: map[string]any{"status": "starting"}}
 	mygo.App.SetName(appName)
+	mygo.Theme.SetSource(savedTheme())
 	mygo.SetFrontend(web)
 	mygo.Bind(g)
-	ctx, cancel := context.WithCancel(context.Background())
 	var worker sync.WaitGroup
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{Title: appName, URL: "/", Width: 960, Height: 690})
-		worker.Go(func() {
-			cmd, err := gatewayCommand(ctx)
-			if err == nil {
-				err = g.run(cmd)
-			}
-			if ctx.Err() == nil && g.Snapshot()["status"] != "error" {
-				g.publish(map[string]any{"status": "error", "message": err.Error()})
-			}
-		})
+		mygo.NewWindow(mygo.WindowOptions{Title: appName, URL: "/", Width: 1080, Height: 800, Maximized: true})
+		worker.Go(func() { g.serve(ctx) })
 	})
 	err = mygo.App.Run()
 	cancel()
@@ -64,9 +57,47 @@ func main() {
 
 // Only exported methods are available to the embedded page.
 type Gateway struct {
-	mu    sync.Mutex
-	last  map[string]any
-	stdin io.Writer
+	mu                   sync.Mutex
+	last                 map[string]any
+	stdin                io.Writer
+	settingsMu           sync.Mutex
+	stop                 context.CancelFunc
+	restarting           bool
+	kiloOn, localNoKeyOn bool
+}
+
+// Only start the replacement after the previous child has released its port.
+// On an unexpected exit, keep the settings UI usable without a retry loop.
+func (g *Gateway) serve(ctx context.Context) {
+	for ctx.Err() == nil {
+		child, stop := context.WithCancel(ctx)
+		g.mu.Lock()
+		g.stop, g.restarting = stop, false
+		g.mu.Unlock()
+		cmd, err := gatewayCommand(child)
+		if err == nil {
+			err = configureProviders(child, cmd)
+		}
+		if err == nil {
+			err = g.run(cmd)
+		}
+		if child.Err() == nil && g.Snapshot()["status"] != "error" {
+			g.publish(map[string]any{"status": "error", "message": err.Error()})
+		}
+		<-child.Done()
+		stop()
+	}
+}
+
+func (g *Gateway) restart() {
+	g.mu.Lock()
+	stop := g.stop
+	g.last = map[string]any{"status": "starting"}
+	g.restarting = true
+	g.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 func (g *Gateway) Snapshot() map[string]any {
@@ -77,6 +108,20 @@ func (g *Gateway) Snapshot() map[string]any {
 
 func (g *Gateway) Refresh() error {
 	return g.send("refresh")
+}
+
+func (g *Gateway) RefreshProvider(id string) error {
+	state := g.Snapshot()
+	sources, _ := state["sources"].([]any)
+	if state["status"] == "ready" && id != "" && !strings.ContainsAny(id, "\r\n") {
+		for _, item := range sources {
+			source, _ := item.(map[string]any)
+			if source["provider"] == id {
+				return g.send("refresh:" + id)
+			}
+		}
+	}
+	return errors.New("当前渠道不可用")
 }
 
 func (g *Gateway) SetKilo(enabled bool) error {
@@ -108,6 +153,16 @@ func (g *Gateway) send(command string) error {
 		return errors.New("网关尚未启动")
 	}
 	_, err := io.WriteString(w, command+"\n")
+	if err == nil {
+		g.mu.Lock()
+		switch command {
+		case "kilo-on", "kilo-off":
+			g.kiloOn = command == "kilo-on"
+		case "local-no-key-on", "local-no-key-off":
+			g.localNoKeyOn = command == "local-no-key-on"
+		}
+		g.mu.Unlock()
+	}
 	return err
 }
 
@@ -159,7 +214,9 @@ func (g *Gateway) AddToMagpie() error {
 
 func (g *Gateway) publish(state map[string]any) {
 	g.mu.Lock()
-	g.last = state
+	if !g.restarting {
+		g.last = state
+	}
 	g.mu.Unlock()
 }
 
@@ -181,12 +238,25 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 	}
 	g.mu.Lock()
 	g.stdin = in
+	kilo, noKey := g.kiloOn, g.localNoKeyOn
 	g.mu.Unlock()
+	// A provider change stays in the same desktop session. The child still
+	// checks whether each temporary switch is permitted by its configuration.
+	if kilo {
+		_, _ = io.WriteString(in, "kilo-on\n")
+	}
+	if noKey {
+		_, _ = io.WriteString(in, "local-no-key-on\n")
+	}
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(nil, 8<<20)
 	for scanner.Scan() {
 		var state map[string]any
-		if json.Unmarshal(scanner.Bytes(), &state) == nil && (state["status"] == "ready" || state["status"] == "error") {
+		if json.Unmarshal(scanner.Bytes(), &state) != nil {
+			continue
+		}
+		switch state["status"] {
+		case "ready", "error":
 			g.publish(state)
 		}
 	}
