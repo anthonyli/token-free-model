@@ -104,7 +104,7 @@ export class PluginHost {
     finally { if (listing === this.listing) this.listing = null; }
   }
 
-  async request(body, requestID, signal) {
+  async request(body, requestID, signal, sessionID) {
     // After a crash or a restart, re-check the catalog before any dispatch.
     if (!this.available || this.listing) await this.catalog(signal);
     signal.throwIfAborted();
@@ -122,7 +122,7 @@ export class PluginHost {
     };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const meta = await this.call('request', { body, requestID }, signal, id);
+      const meta = await this.call('request', { body, requestID, sessionID }, signal, id);
       const headers = new Headers();
       if (meta.type) headers.set('content-type', meta.type);
       if (meta.retry) headers.set('retry-after', meta.retry);

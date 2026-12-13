@@ -52,7 +52,10 @@ export async function Example({ magpie, client, directory }) {
         different: { free: true, api: {npm: '@ai-sdk/anthropic'} },
       };
     }},
-    'chat.headers': async ({model}, output) => { output.headers['x-model'] = model.id; },
+    'chat.headers': async ({model, sessionID}, output) => {
+      output.headers['x-model'] = model.id;
+      output.headers['x-plugin-session'] = sessionID;
+    },
   };
 }
 `;
@@ -99,6 +102,30 @@ test('独立进程加载指定导出，映射模型和请求头，只选明确�
   let message = '';
   for await (const e of events) message += e.choices[0]?.delta?.content ?? '';
   assert.equal(message, '流式回答');
+});
+
+test('多轮对话给插件稳定的会话别名，来源和请求分别隔离，无会话时回退到请求 ID', async (t) => {
+  const sessions = [];
+  const url = await upstream(t, async (req, res) => {
+    sessions.push(req.headers['x-plugin-session']);
+    assert.equal(req.headers['x-tfm-session-id'], undefined);
+    assert.doesNotMatch(JSON.stringify(await bodyOf(req)), /private-session/);
+    reply(res);
+  });
+  const g = await create(t, [source(url), { ...source(url), id: 'second' }]);
+  const options = { sessionId: 'private-session', clientId: 'first-app' };
+  const first = await g.request('chat', input('account/chat'), options);
+  const second = await g.request('chat', input('account/chat', 'again'), options);
+  await g.chatCompletions(input('second/chat'), options);
+  await g.chatCompletions(input('account/chat'), { ...options, sessionId: 'different-session' });
+  await g.chatCompletions(input('account/chat'), { ...options, clientId: 'another-app' });
+  const unscoped = await g.request('chat', input('account/chat'));
+  assert.notEqual(first.requestID, second.requestID);
+  assert.ok(sessions[0]);
+  assert.doesNotMatch(sessions[0], /private-session/);
+  assert.equal(sessions[0], sessions[1]);
+  assert.equal(new Set(sessions.slice(1, 5)).size, 4);
+  assert.equal(sessions[5], unscoped.requestID);
 });
 
 test('插件额度拒绝后立即跳到另一组，并应用 Retry-After', async (t) => {
@@ -186,9 +213,10 @@ test('插件崩溃、超时、内部错误均不泄露错误内容，可重启�
   assert.equal(text(await (await request('last')).json()), 'OK');
 });
 
-test('取消一个请求不会中断同进程中暂未读取的另一条流', async (t) => {
+test('同会话内取消一个请求不会中断同进程中暂未读取的另一条流', async (t) => {
   const proceed = deferred();
-  const url = await upstream(t, async (_, res) => {
+  const url = await upstream(t, async (req, res) => {
+    assert.equal(req.headers['x-plugin-session'], 'same-session');
     res.setHeader('Content-Type', 'text/event-stream');
     event(res, { content: 'first' });
     await proceed.promise;
@@ -197,8 +225,8 @@ test('取消一个请求不会中断同进程中暂未读取的另一条流', as
   });
   const host = new PluginHost(install(t), { ...source(url), models: [] });
   t.after(() => host.close());
-  const response = await host.request(input('chat', 'hi', true), 'a', AbortSignal.timeout(5000));
-  await assert.rejects(host.request(input('chat', 'freeze'), 'b', AbortSignal.timeout(80)), { name: 'TimeoutError' });
+  const response = await host.request(input('chat', 'hi', true), 'a', AbortSignal.timeout(5000), 'same-session');
+  await assert.rejects(host.request(input('chat', 'freeze'), 'b', AbortSignal.timeout(80), 'same-session'), { name: 'TimeoutError' });
   proceed.resolve();
   assert.match(await response.text(), /last/);
 });

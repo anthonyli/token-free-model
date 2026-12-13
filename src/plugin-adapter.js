@@ -186,7 +186,7 @@ export async function openAdapter(options) {
         ...Object.fromEntries(['used', 'limit', 'balance', 'resetsAt'].filter((key) => Number.isFinite(w[key])).map((key) => [key, w[key]])),
       }));
     },
-    async request({ body, requestID }, signal) {
+    async request({ body, requestID, sessionID }, signal) {
       await prepare();
       const model = models.get(body.model);
       if (!model) throw new Error('unavailable model');
@@ -202,7 +202,7 @@ export async function openAdapter(options) {
       headers.set('content-type', 'application/json');
       headers.set('accept', body.stream ? 'text/event-stream' : 'application/json');
       const output = { headers: Object.fromEntries(headers) };
-      await hooks['chat.headers']?.({ sessionID: requestID, provider, model: { ...model, providerID: id, id: body.model } }, output);
+      await hooks['chat.headers']?.({ sessionID: sessionID || requestID, provider, model: { ...model, providerID: id, id: body.model } }, output);
       const payload = JSON.stringify({ ...body, model: model.api?.id ?? model.id ?? body.model });
       return (loader.fetch ?? fetch)(url.href, { method: 'POST', headers: output.headers, body: payload, signal, redirect: 'error' });
     },

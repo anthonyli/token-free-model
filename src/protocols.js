@@ -390,6 +390,13 @@ function opaqueState(value) {
   });
 }
 
+// Chat can carry a vendor's signed tool or reasoning history verbatim. It is
+// valid on its original route, but must not be replayed on a different account.
+export function hasPrivateHistory(messages) {
+  return messages.some((m) => opaqueState(m) || m.tool_calls?.some(opaqueState) ||
+    (isObject(m.reasoning_content) && opaqueState(m.reasoning_content)));
+}
+
 function reasoningText(value) {
   if (opaqueState(value)) throw upstreamError('上游包含无法跨协议传递的推理或签名状态');
   for (const key of ['reasoning_content', 'reasoning']) {

@@ -102,7 +102,7 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
         if (request.method === 'OPTIONS') {
           response.writeHead(204, {
             'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-            'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Api-Key, Anthropic-Version',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Api-Key, Anthropic-Version, X-TFM-Session-Id',
           });
           response.end();
           return;
@@ -111,7 +111,8 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
       const token = tokenOf(request);
       const supplied = typeof token === 'string' ? digest(token) : null;
       const local = keyless() && directLocal(request);
-      if (!local && (!supplied || !keys.some((key) => timingSafeEqual(key, supplied)))) {
+      const authenticated = supplied && keys.some((key) => timingSafeEqual(key, supplied));
+      if (!local && !authenticated) {
         throw new GatewayError('缺少有效的网关访问密钥', { status: 401, code: 'authentication_error' });
       }
       if (url.pathname === '/v1/models') {
@@ -129,11 +130,16 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
       }
       const body = await readBody(request, maxBodyBytes);
       if (controller.signal.aborted) return;
-      envelope = await gateway.request(protocol, body, { signal: controller.signal });
+      envelope = await gateway.request(protocol, body, {
+        signal: controller.signal,
+        sessionId: request.headers['x-tfm-session-id'],
+        clientId: authenticated ? supplied.toString('hex') : 'local',
+      });
       const headers = {
         'X-Gateway-Request-Id': envelope.requestID,
         'X-Gateway-Provider': envelope.provider,
         'X-Gateway-Model': encodeURIComponent(envelope.model),
+        'X-Gateway-Attempts': String(envelope.attempts ?? 1),
       };
       if (!envelope.events) {
         sendJSON(response, 200, envelope.data, headers);
@@ -164,6 +170,7 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
         response.end(formatSSE(errorEvent(protocol, error)));
       } else {
         const headers = {};
+        if (Number.isSafeInteger(error.attempts)) headers['X-Gateway-Attempts'] = String(error.attempts);
         if (error.retryAfterMs > 0) headers['Retry-After'] = String(Math.max(1, Math.ceil(error.retryAfterMs / 1000)));
         if (error.status === 413) { headers.Connection = 'close'; response.shouldKeepAlive = false; }
         sendJSON(response, error instanceof GatewayError ? error.status : 500, protocolError(protocol, error), headers);

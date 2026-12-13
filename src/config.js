@@ -31,6 +31,23 @@ function integer(value, fallback, name, min = 1, max = 3_600_000) {
   return n;
 }
 
+function routingOptions(value = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) bad('routing 必须是对象');
+  const fields = ['affinity', 'sessionTtlMs', 'maxSessions', 'maxTotalAttempts', 'waitMs'];
+  if (Object.keys(value).some((key) => !fields.includes(key))) bad('routing 存在未知设置');
+  const affinity = value.affinity ?? 'session';
+  if (!['session', 'turn', 'off'].includes(affinity)) bad('routing.affinity 应为 session、turn 或 off');
+  return {
+    affinity,
+    sessionTtlMs: integer(value.sessionTtlMs, 3_600_000, 'routing.sessionTtlMs', 1, 86_400_000),
+    maxSessions: integer(value.maxSessions, 4096, 'routing.maxSessions', 1, 100_000),
+    waitMs: integer(value.waitMs, 1200, 'routing.waitMs', 0, 30_000),
+    // Unidentified callers keep the legacy failover budget unless explicitly capped.
+    maxTotalAttempts: value.maxTotalAttempts === undefined ? undefined
+      : integer(value.maxTotalAttempts, undefined, 'routing.maxTotalAttempts', 1, 100),
+  };
+}
+
 function capabilities(value = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) bad('capabilities 必须是对象');
   for (const key of ['tools', 'vision', 'json']) {
@@ -125,6 +142,7 @@ export function normalizeConfig(input, env = process.env) {
   }
   return {
     providers: providers.sort((a, b) => a.priority - b.priority),
+    routing: routingOptions(input.routing),
     quotaFile: input.quotaFile,
     pluginDir: input.pluginDir ? resolve(input.pluginDir) : pluginRoot(env),
     auto: input.auto ? [...new Set(input.auto)] : undefined,

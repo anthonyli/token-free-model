@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { SessionRoutes } from './affinity.js';
+import { RouteOutcome, reportedUsage } from './route-outcome.js';
 import { normalizeConfig } from './config.js';
 import { discoverModels } from './catalog.js';
 import { classifyModel, isChatModel } from './modalities.js';
@@ -6,7 +9,7 @@ import { QuotaStore } from './quota.js';
 import { PluginHost, pluginModel } from './plugin-host.js';
 import { GatewayError, invalid } from './errors.js';
 import { parseSSE } from './sse.js';
-import { normalizeRequest, convertResponse, convertStream } from './protocols.js';
+import { normalizeRequest, convertResponse, convertStream, hasPrivateHistory } from './protocols.js';
 
 const transientStatuses = new Set([401, 402, 403, 404, 408, 429]);
 const quotaCodes = new Set(['insufficient_quota', 'quota_exceeded', 'quota_exhausted', 'insufficient_balance', 'insufficient_credits', 'credit_exhausted', 'resource_exhausted', 'billing_hard_limit_reached', 'free_quota_exceeded', 'setlimitexceeded']);
@@ -68,6 +71,7 @@ function upstreamError(provider, status, payload, header, cooldownMs) {
     retryAfterMs: retryable ? retryAfter(header, quota ? Math.max(cooldownMs, 60_000) : cooldownMs) : 0,
   });
   error.upstreamStatus = status;
+  error.retryAfterProvided = retryAfter(header, 0) > 0;
   return error;
 }
 
@@ -82,7 +86,7 @@ function automatic(model) {
 function requirements(body) {
   const parts = body.messages.flatMap((m) => Array.isArray(m.content) ? m.content : []);
   return {
-    tools: Boolean(body.tools?.length),
+    tools: Boolean(body.tools?.length || body.messages.some((m) => m.role === 'tool' || m.tool_calls?.length)),
     vision: parts.some((p) => p.type === 'image_url'),
     json: Boolean(body.response_format && body.response_format.type !== 'text'),
   };
@@ -130,6 +134,7 @@ async function* chatChunks(response, provider, config) {
 export class Gateway {
   constructor(input, { fetch: fetchImpl = globalThis.fetch, env = process.env, onEvent } = {}) {
     this.config = normalizeConfig(input, env);
+    this.routes = new SessionRoutes(this.config.routing);
     this.quotas = new QuotaStore(this.config.quotaFile);
     this.fetch = fetchImpl;
     this.onEvent = onEvent;
@@ -137,6 +142,7 @@ export class Gateway {
     this.states = new Map();
     this.plugins = new Map();
     this.cooldowns = new Map();
+    this.quotaFailures = new Map();
     this.modelCooldowns = new Map();
     this.activeRequests = new Set();
     this.refreshing = new Map();
@@ -309,7 +315,7 @@ export class Gateway {
     const state = this.states.get(p.id);
     const rest = Math.max(this.cooldowns.get(p.quotaGroup) ?? 0, this.modelCooldowns.get(entry.publicID) ?? 0) - now;
     if (rest > 0) return { retryAfterMs: rest };
-    if (state.active >= p.maxConcurrency) return { retryAfterMs: 1000 };
+    if (state.active >= p.maxConcurrency) return { busy: true, retryAfterMs: 1000 };
     state.requests = state.requests.filter((at) => at > now - 60_000);
     if (p.requestsPerMinute > 0 && state.requests.length >= p.requestsPerMinute) {
       return { retryAfterMs: Math.max(1, state.requests[0] + 60_000 - now) };
@@ -324,7 +330,26 @@ export class Gateway {
     return { release() { if (!released) { released = true; state.active--; } } };
   }
 
-  async request(protocol, input, { signal } = {}) {
+  coolDown(provider, model, failure) {
+    const group = provider.quotaGroup;
+    const shared = [401, 402, 403, 429].includes(failure.upstreamStatus)
+      || quotaFailure(failure) || failure.code === 'upstream_connection_error' || failure.code === 'plugin_unavailable';
+    const store = shared ? this.cooldowns : this.modelCooldowns;
+    const key = shared ? group : model;
+    const now = Date.now();
+    let rest = failure.retryAfterMs || this.config.cooldownMs;
+    if (failure.code === 'upstream_quota_exhausted' && !failure.retryAfterProvided) {
+      // Repeated quota refusals without a reset hint should not probe every minute.
+      const streak = Math.min((this.quotaFailures.get(group) ?? 0) + 1, 7);
+      this.quotaFailures.set(group, streak);
+      rest = Math.min(3_600_000, rest * 2 ** (streak - 1));
+    }
+    const until = Math.max(store.get(key) ?? 0, now + rest);
+    store.set(key, until);
+    return until - now;
+  }
+
+  async request(protocol, input, { signal, sessionId, clientId } = {}) {
     if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
     for (const field of ['models', 'fallbacks', 'provider', 'route', 'api_key', 'apiKey', 'base_url', 'baseURL', 'extra_body']) {
       if (input && Object.hasOwn(input, field)) throw invalid(`${field} 只能由宿主配置，不能在模型请求中覆盖`);
@@ -332,10 +357,18 @@ export class Gateway {
     const body = normalizeRequest(protocol, input);
     try { JSON.stringify(body); } catch { throw invalid('请求必须能序列化为 JSON，不能包含循环引用或 BigInt'); }
     const entries = this.candidates(body);
+    // An affinity hint cannot prove which concurrent turn produced a signature.
+    if (automatic(body.model) && hasPrivateHistory(body.messages)) {
+      throw invalid('签名或加密的历史不能自动换源，请指定原服务商和模型');
+    }
     if (this.activeRequests.size >= this.config.maxConcurrency) {
       throw new GatewayError('网关当前并发已满', { status: 429, code: 'gateway_busy', retryAfterMs: 1000 });
     }
+    const route = this.routes.begin(body, entries, sessionId, clientId);
+    const { routing } = this.config;
+    const maxSends = routing.maxTotalAttempts ?? (route ? 2 : Infinity);
     const root = new AbortController();
+    const deadline = Date.now() + this.config.requestTimeoutMs;
     const requestID = randomUUID();
     const userAbort = () => root.abort(new GatewayError('请求已取消', { status: 499, code: 'request_cancelled' }));
     if (signal?.aborted) userAbort();
@@ -351,24 +384,41 @@ export class Gateway {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', userAbort);
       this.activeRequests.delete(root);
+      route?.release?.();
       currentRelease?.();
     };
     root.signal.addEventListener('abort', cleanup, { once: true });
     const checkAbort = () => { if (root.signal.aborted) throw root.signal.reason; };
     let attempts = 0;
     let failures = 0;
+    let waitLeft = routing.waitMs;
+    let retriedLimit = false;
     const exhausted = new Set();
     let earliest = Infinity;
     try {
-      for (const entry of entries) {
+      for (let i = 0; i < entries.length; i++) {
         checkAbort();
-        if (failures >= this.config.maxAttempts) break;
+        if (failures >= this.config.maxAttempts || attempts >= maxSends) break;
+        const entry = entries[i];
         const provider = entry.provider;
         if (exhausted.has(provider.quotaGroup)) continue;
-        // A concurrent refresh may have removed or repriced a backup model.
-        if (!this.entries.get(entry.publicID)?.free) continue;
-        const lease = this.acquire(entry);
+        // Re-check catalog eligibility after a wait or a concurrent refresh.
+        const current = this.entries.get(entry.publicID);
+        if (!current?.free) continue;
+        if (current !== entry && !this.candidates(body).includes(current)) continue;
+        const lease = this.acquire(current);
         if (!lease.release) {
+          if (entry === route?.preferred && !lease.reason && waitLeft > 0) {
+            // Never reserve quota or occupy a provider slot while waiting.
+            const ms = lease.busy ? Math.min(25, waitLeft) : Math.ceil(lease.retryAfterMs);
+            if (ms > 0 && ms <= waitLeft && Date.now() + ms < deadline) {
+              waitLeft -= ms;
+              try { await delay(ms, undefined, { signal: root.signal }); }
+              catch (error) { checkAbort(); throw error; }
+              i--;
+              continue;
+            }
+          }
           if (lease.retryAfterMs) earliest = Math.min(earliest, lease.retryAfterMs);
           if (lease.reason) {
             exhausted.add(provider.quotaGroup);
@@ -395,12 +445,24 @@ export class Gateway {
           lease.release();
           if (currentRelease === lease.release) currentRelease = null;
         };
-        const meta = { requestID, provider: provider.id, model: entry.publicID, requestedModel: body.model };
+        const meta = { requestID, provider: provider.id, model: entry.publicID, requestedModel: body.model, attempts };
         this.emit({ type: 'attempt', ...meta, attempt: attempts });
+        const outcome = route?.commit ? new RouteOutcome() : undefined;
+        let usage;
+        const observe = (raw) => {
+          outcome?.observe(raw);
+          if (raw.usage) usage = reportedUsage(raw.usage) ?? usage;
+        };
+        const complete = () => {
+          checkAbort();
+          this.quotaFailures.delete(provider.quotaGroup);
+          if (outcome?.complete()) route.commit(entry.publicID);
+          this.emit({ type: 'completed', ...meta, usage });
+        };
         try {
           const payload = { ...body, model: entry.id };
           const response = provider.plugin
-            ? await this.plugins.get(provider.id).request(payload, requestID, attempt.signal)
+            ? await this.plugins.get(provider.id).request(payload, requestID, attempt.signal, route?.pluginId(provider))
             : await this.fetch(`${provider.baseURL}/chat/completions`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', Accept: body.stream ? 'text/event-stream' : 'application/json', ...auth(provider) },
@@ -411,10 +473,12 @@ export class Gateway {
           if (!response.ok) {
             let errorBody;
             try { errorBody = await readJSON(response, this.config.maxResponseBytes); } catch { checkAbort(); }
+            usage = reportedUsage(errorBody?.usage);
             throw upstreamError(provider, response.status, errorBody, response.headers.get('retry-after'), this.config.cooldownMs);
           }
           if (!body.stream) {
             const reply = await readJSON(response, this.config.maxResponseBytes);
+            usage = reportedUsage(reply?.usage);
             if (reply.error) throw upstreamError(provider, errorStatus(reply.error.status), reply, response.headers.get('retry-after'), this.config.cooldownMs);
             if (!Array.isArray(reply.choices) || !reply.choices[0]?.message) {
               throw new GatewayError('上游响应缺少有效回答', { status: 502, code: 'invalid_upstream_response', retryable: true });
@@ -422,8 +486,9 @@ export class Gateway {
             checkAbort();
             dispose();
             const data = convertResponse(protocol, reply, { model: body.model });
+            observe(reply);
+            complete();
             cleanup();
-            this.emit({ type: 'completed', ...meta });
             return { ...meta, data };
           }
           if (!response.headers.get('content-type')?.includes('text/event-stream')) {
@@ -448,10 +513,11 @@ export class Gateway {
           checkAbort();
           const chunks = async function* () {
             try {
-              yield* prefix;
+              for (const chunk of prefix) { observe(chunk); yield chunk; }
               for (;;) {
                 const next = await iterator.next();
                 if (next.done) break;
+                observe(next.value);
                 yield next.value;
               }
             } finally {
@@ -470,7 +536,7 @@ export class Gateway {
             cleanup();
             Promise.resolve(iterator.return?.()).catch(() => {});
           };
-          const events = cancelOnClose(this.finishStream(converted, { root, attempt, dispose, cleanup, meta, provider }), cancel);
+          const events = cancelOnClose(this.finishStream(converted, { root, attempt, dispose, cleanup, meta, provider, complete }), cancel);
           return { ...meta, events, cancel, signal: root.signal };
         } catch (error) {
           attempt.abort();
@@ -478,17 +544,22 @@ export class Gateway {
           checkAbort();
           const failure = error instanceof GatewayError ? error : attempt.signal.reason instanceof GatewayError ? attempt.signal.reason
             : new GatewayError(`服务商 ${provider.id} 连接失败`, { status: 502, code: 'upstream_connection_error', retryable: true, cause: error });
-          this.emit({ type: 'attempt_failed', ...meta, code: failure.code, status: failure.status });
+          this.emit({ type: 'attempt_failed', ...meta, usage, code: failure.code, status: failure.status });
           if (!failure.retryable) throw failure;
-          const rest = failure.retryAfterMs || this.config.cooldownMs;
+          const rest = this.coolDown(provider, entry.publicID, failure);
+          // Only a short, explicit throttle can retry a pinned route. A real
+          // quota refusal skips the whole group, even with a short retry hint.
+          if (entry === route?.preferred && !retriedLimit && attempts < maxSends &&
+              failure.code === 'upstream_rate_limited' && failure.retryAfterProvided &&
+              rest <= waitLeft && Date.now() + rest < deadline) {
+            retriedLimit = true;
+            i--;
+            continue;
+          }
           // An exhausted group should not consume the retry allowance of a
           // different account. Each group can be tried at most once for quota.
           if (quotaFailure(failure)) exhausted.add(provider.quotaGroup);
           else failures++;
-          const shared = [401, 402, 403, 429].includes(failure.upstreamStatus)
-            || quotaFailure(failure) || failure.code === 'upstream_connection_error' || failure.code === 'plugin_unavailable';
-          if (shared) this.cooldowns.set(provider.quotaGroup, Date.now() + rest);
-          else this.modelCooldowns.set(entry.publicID, Date.now() + rest);
           earliest = Math.min(earliest, rest);
           if (!automatic(body.model)) throw failure;
         }
@@ -506,22 +577,24 @@ export class Gateway {
       });
     } catch (error) {
       cleanup();
+      if (error instanceof GatewayError) error.attempts = attempts;
       throw error;
     }
   }
 
-  async *finishStream(converted, { root, attempt, dispose, cleanup, meta, provider }) {
+  async *finishStream(converted, { root, attempt, dispose, cleanup, meta, provider, complete }) {
     try {
       for await (const event of converted) {
         if (root.signal.aborted) throw root.signal.reason;
         yield event;
       }
-      this.emit({ type: 'completed', ...meta });
+      complete();
     } catch (error) {
       this.emit({ type: 'stream_failed', ...meta, code: error.code ?? 'upstream_stream_interrupted' });
       if (root.signal.aborted) throw root.signal.reason;
-      if (error.retryable && quotaFailure(error)) this.cooldowns.set(provider.quotaGroup, Date.now() + (error.retryAfterMs || this.config.cooldownMs));
-      else if (error.retryable || !(error instanceof GatewayError)) this.modelCooldowns.set(meta.model, Date.now() + this.config.cooldownMs);
+      if (error.retryable || error.code === 'upstream_stream_incomplete' || !(error instanceof GatewayError)) {
+        this.coolDown(provider, meta.model, error);
+      }
       throw error;
     } finally {
       attempt.abort();
@@ -547,6 +620,7 @@ export class Gateway {
 
   close() {
     this.closed = true;
+    this.routes.clear();
     this.quotas.close();
     clearInterval(this.refreshTimer);
     for (const request of this.activeRequests) request.abort(new GatewayError('网关正在关闭', { status: 503, code: 'gateway_closed' }));

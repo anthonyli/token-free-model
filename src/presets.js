@@ -95,5 +95,13 @@ export function defaultConfig(env = process.env, { catalog = false } = {}) {
     }
     providers.push({ id, kind: 'allowance', baseURL: url || env.TRIAL_BASE_URL, apiKeyEnv, models, quota, priority: 50 });
   }
-  return { providers, refreshIntervalMs: 600_000, server: { host: '127.0.0.1', port: 3426 } };
+  const routing = {};
+  if (env.TFM_AFFINITY) routing.affinity = env.TFM_AFFINITY;
+  for (const [name, key] of [
+    ['TFM_SESSION_TTL_MS', 'sessionTtlMs'], ['TFM_MAX_SESSIONS', 'maxSessions'],
+    ['TFM_ROUTE_WAIT_MS', 'waitMs'], ['TFM_MAX_TOTAL_ATTEMPTS', 'maxTotalAttempts'],
+  ]) {
+    if (env[name]) routing[key] = Number(env[name]);
+  }
+  return { providers, routing, refreshIntervalMs: 600_000, server: { host: '127.0.0.1', port: 3426 } };
 }
