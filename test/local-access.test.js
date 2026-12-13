@@ -163,3 +163,12 @@ test('桌面入口无密钥或已有显式策略时不提供切换', async (t) =
   assert.equal(locked.canToggleLocalNoKey, false);
   assert.equal((await call(locked.baseURL)).status, 401);
 });
+
+test('桌面端单独重试一个渠道，不把它当成全量同步', async (t) => {
+  const app = await launch(t, { desktop: true });
+  const retry = await app.next('refresh:fake');
+  assert.equal(retry.sources[0].provider, 'fake');
+  assert.equal(retry.sources[0].retryCount, 1);
+  assert.equal(retry.refreshedAt, app.refreshedAt);
+  assert.equal((await app.next('refresh')).sources[0].retryCount, 1);
+});

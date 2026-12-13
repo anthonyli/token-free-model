@@ -139,7 +139,7 @@ export class Gateway {
     this.cooldowns = new Map();
     this.modelCooldowns = new Map();
     this.activeRequests = new Set();
-    this.refreshing = null;
+    this.refreshing = new Map();
     this.closed = false;
     for (const p of this.config.providers) {
       if (p.plugin) this.plugins.set(p.id, new PluginHost(this.config.pluginDir, p));
@@ -175,11 +175,13 @@ export class Gateway {
     try { Promise.resolve(this.onEvent?.(event)).catch(() => {}); } catch {}
   }
 
-  async refreshModels() {
-    if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
-    if (this.refreshing) return this.refreshing;
-    this.refreshing = Promise.all(this.config.providers.map(async (provider) => {
-      const state = this.states.get(provider.id);
+  refreshModels(providerID) {
+    if (this.closed) return Promise.reject(new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' }));
+    if (this.refreshing.has(providerID)) return this.refreshing.get(providerID);
+    const all = providerID === undefined;
+    const providers = all ? this.config.providers : this.config.providers.filter((p) => p.id === providerID);
+    if (!all && !providers.length) return Promise.reject(invalid('未知来源'));
+    const refresh = async (provider, state) => {
       if (!provider.discover) return { provider: provider.id, ok: true, count: provider.models.length };
       try {
         const signal = AbortSignal.timeout(this.config.modelListTimeoutMs);
@@ -222,8 +224,17 @@ export class Gateway {
         state.lastRefreshError = `模型目录刷新失败（${reason}），${retain ? '保留上次目录' : '暂停使用'}`;
         return { provider: provider.id, ok: false, count: state.models.length, error: state.lastRefreshError };
       }
-    })).finally(() => { this.refreshing = null; this.emit({ type: 'refreshed' }); });
-    return this.refreshing;
+    };
+    // A retry and a full refresh share the provider's work, but finish independently.
+    const pending = Promise.all(providers.map((provider) => {
+      const state = this.states.get(provider.id);
+      return state.refreshing ??= refresh(provider, state).finally(() => { state.refreshing = null; });
+    })).finally(() => {
+      this.refreshing.delete(providerID);
+      this.emit(all ? { type: 'refreshed' } : { type: 'refreshed', provider: providerID });
+    });
+    this.refreshing.set(providerID, pending);
+    return pending;
   }
 
   orderedEntries() {

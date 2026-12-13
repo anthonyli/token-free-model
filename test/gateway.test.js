@@ -123,6 +123,61 @@ test('目录自动发现并保留最后一次成功目录，不把未知来源�
   assert.deepEqual(gateway.sources()[0].discoveredModels, ['one', 'two']);
 });
 
+test('单独重试失败的来源只刷新它的目录，未知来源不会触发全量同步', async (t) => {
+  const calls = [], events = [];
+  const providers = ['a', 'b'].map((id) => ({ id, baseURL: `https://${id}.test/v1`, free: true }));
+  let healthy = false;
+  const gateway = await make(t, { providers }, {
+    onEvent: (event) => events.push(event),
+    fetch: async (url) => {
+      calls.push(url);
+      if (!healthy && url.startsWith('https://a.')) return new Response('', { status: 503 });
+      return Response.json({ data: [{ id: 'm' }] });
+    },
+  });
+  assert.match(gateway.sources()[0].refreshError, /503/);
+  healthy = true;
+  calls.length = 0;
+  for (const id of ['missing', '', null, 0]) {
+    await assert.rejects(gateway.refreshModels(id), { code: 'invalid_request' });
+  }
+  assert.deepEqual(await gateway.refreshModels('a'), [{ provider: 'a', ok: true, count: 1 }]);
+  assert.deepEqual(calls, ['https://a.test/v1/models']);
+  assert.equal(gateway.sources()[0].refreshError, null);
+  assert.deepEqual(gateway.sources().map((source) => source.discoveredModels), [['m'], ['m']]);
+  assert.deepEqual(events, [{ type: 'refreshed' }, { type: 'refreshed', provider: 'a' }]);
+});
+
+test('单独重试与全量同步重叠时共享同一来源的请求，其他来源照常刷新', async (t) => {
+  const calls = [], events = [];
+  const providers = ['a', 'b'].map((id) => ({ id, baseURL: `https://${id}.test/v1`, free: true }));
+  let hold;
+  const gateway = await make(t, { providers }, {
+    onEvent: (event) => events.push(event),
+    fetch: async (url) => {
+      calls.push(url);
+      if (url.startsWith('https://b.')) await hold?.promise;
+      return Response.json({ data: [{ id: 'm' }] });
+    },
+  });
+  for (const retryFirst of [true, false]) {
+    calls.length = events.length = 0;
+    hold = deferred();
+    const first = retryFirst ? gateway.refreshModels('a') : gateway.refreshModels();
+    const retry = gateway.refreshModels('a');
+    const full = gateway.refreshModels();
+    assert.equal(first, retryFirst ? retry : full);
+    assert.equal(retry, gateway.refreshModels('a'));
+    assert.equal(full, gateway.refreshModels());
+    assert.deepEqual((await retry).map((r) => r.provider), ['a']);
+    assert.deepEqual(events, [{ type: 'refreshed', provider: 'a' }]);
+    hold.resolve();
+    assert.deepEqual((await full).map((r) => r.provider), ['a', 'b']);
+    assert.deepEqual(calls, ['https://a.test/v1/models', 'https://b.test/v1/models']);
+    assert.deepEqual(events, [{ type: 'refreshed', provider: 'a' }, { type: 'refreshed' }]);
+  }
+});
+
 test('无效或含混的模型名不会被当成任意转发地址', async (t) => {
   let calls = 0;
   const url = await upstream(t, (_req, res) => { calls++; reply(res); });

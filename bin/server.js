@@ -95,11 +95,16 @@ async function main() {
     const sessionKilo = !path && !process.env.KILO_FREE && gateway.config.providers.some((p) => p.id === 'kilo');
     let lastEvent;
     let refreshedAt = Date.now();
+    const retries = new Map();
     report = (event) => {
       if (stopping) return;
-      if (event?.type === 'refreshed') refreshedAt = Date.now();
-      else if (event) lastEvent = { type: event.type, provider: event.provider, model: event.model, at: Date.now() };
-      const sources = gateway.sources().map(({ discoveredModels, ...source }) => source);
+      if (event?.type === 'refreshed') {
+        if (event.provider) retries.set(event.provider, (retries.get(event.provider) ?? 0) + 1);
+        else refreshedAt = Date.now();
+      } else if (event) lastEvent = { type: event.type, provider: event.provider, model: event.model, at: Date.now() };
+      const sources = gateway.sources().map(({ discoveredModels, ...source }) => ({
+        ...source, retryCount: retries.get(source.provider) ?? 0,
+      }));
       print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, sessionKilo, localNoKey, canToggleLocalNoKey });
     };
     report();
@@ -111,6 +116,7 @@ async function main() {
         report();
       }
       if (line === 'refresh' && !stopping) gateway.refreshModels().catch(() => {});
+      if (!stopping && line.startsWith('refresh:')) gateway.refreshModels(line.slice(8)).catch(() => {});
       if (sessionKilo && !stopping && ['kilo-on', 'kilo-off'].includes(line)) {
         gateway.setCatalogOnly('kilo', line === 'kilo-off');
         report();
