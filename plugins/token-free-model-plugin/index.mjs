@@ -1,6 +1,6 @@
 // Standalone OpenCode provider for Magpie. This package is installed on
 // the client. It never needs access to upstream accounts or gateway files.
-const id = 'tfm';
+const id = 'token-free-model';
 const sdk = '@ai-sdk/openai-compatible';
 const home = 'http://127.0.0.1:3426/v1';
 const loopback = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -31,12 +31,12 @@ async function catalog(baseURL) {
   });
   if (!res.ok) {
     await res.body?.cancel();
-    if (res.status === 401) throw new Error('请在 TFM 开启本机免 Key，或改用自定义供应商并填写网关密钥');
+    if (res.status === 401) throw new Error('请在 token-free-model 开启本机免 Key，或改用自定义供应商并填写网关密钥');
     throw new Error('读取网关目录失败，HTTP ' + res.status);
   }
   const body = await res.json();
   if (!Array.isArray(body?.data) || !body.data.some((m) => m?.id === 'auto' && m.owned_by === 'gateway')) {
-    throw new Error('该地址未返回 TFM 模型目录');
+    throw new Error('该地址未返回 token-free-model 模型目录');
   }
   const result = Object.create(null);
   for (const row of body.data) {
@@ -62,15 +62,15 @@ async function connectLocal(inputs) {
     // Magpie stores a nonempty identifier even when no credential is needed.
     return { type: 'success', key: 'local', metadata: { baseURL } };
   } catch (e) {
-    return { type: 'failed', error: e.message.includes('网关') ? e.message : '无法连接，请检查 TFM 是否已启动及本机端口' };
+    return { type: 'failed', error: e.message.includes('网关') ? e.message : '无法连接，请检查 token-free-model 是否已启动及本机端口' };
   }
 }
 
-export async function TFMPlugin() {
+export async function TokenFreeModelPlugin() {
   return {
     config(config) {
       config.provider ??= {};
-      config.provider[id] = { name: 'TFM', npm: sdk, api: home, models: { auto: { name: '自动切换 · auto' } } };
+      config.provider[id] = { name: 'token-free-model', npm: sdk, api: home, models: { auto: { name: '自动切换 · auto' } } };
     },
     auth: {
       provider: id,

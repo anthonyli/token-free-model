@@ -1,4 +1,4 @@
-name: tfm
+name: token-free-model
 services:
   gateway:
     build: .

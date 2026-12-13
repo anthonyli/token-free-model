@@ -26,7 +26,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 )
 
-const appName = "TFM"
+const appName = "token-free-model"
 
 //go:embed ui
 var frontend embed.FS
@@ -133,7 +133,7 @@ func magpieImportURL(state map[string]any) (string, error) {
 	}
 	params := url.Values{
 		"name":   {appName},
-		"id":     {"tfm"},
+		"id":     {appName},
 		"chat":   {address},
 		"models": {"auto"},
 	}
@@ -207,7 +207,7 @@ func isRepository(root string) bool {
 	}
 	body, err := os.ReadFile(filepath.Join(root, "package.json"))
 	var pkg struct{ Name string }
-	return err == nil && json.Unmarshal(body, &pkg) == nil && pkg.Name == "tfm"
+	return err == nil && json.Unmarshal(body, &pkg) == nil && pkg.Name == appName
 }
 
 // A bundle always runs its own code. Only the configuration directory varies.
@@ -227,9 +227,12 @@ func directories(executable, cwd, home string) (root, work string, err error) {
 			home = filepath.Join(base, appName)
 			// Reuse old settings in place without copying or merging credentials.
 			if _, err := os.Lstat(home); errors.Is(err, fs.ErrNotExist) {
-				legacy := filepath.Join(base, "Open Free LLM")
-				if info, err := os.Stat(legacy); err == nil && info.IsDir() {
-					home = legacy
+				for _, name := range []string{"TFM", "Open Free LLM"} {
+					legacy := filepath.Join(base, name)
+					if info, err := os.Stat(legacy); err == nil && info.IsDir() {
+						home = legacy
+						break
+					}
 				}
 			}
 		}
@@ -243,7 +246,7 @@ func directories(executable, cwd, home string) (root, work string, err error) {
 		}
 	}
 	if !isRepository(root) {
-		return "", "", errors.New("找不到 TFM 网关文件")
+		return "", "", errors.New("找不到 " + appName + " 网关文件")
 	}
 	return root, home, nil
 }
@@ -257,7 +260,8 @@ func gatewayDirectories() (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	return directories(exe, cwd, cmp.Or(os.Getenv("TFM_HOME"), os.Getenv("OPEN_FREE_LLM_HOME")))
+	home := cmp.Or(os.Getenv("TOKEN_FREE_MODEL_HOME"), os.Getenv("TFM_HOME"), os.Getenv("OPEN_FREE_LLM_HOME"))
+	return directories(exe, cwd, home)
 }
 
 // Only these bundled documents can be read from the WebView. The working

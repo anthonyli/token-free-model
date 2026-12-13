@@ -24,7 +24,7 @@ func TestMagpieImportURL(t *testing.T) {
 			t.Fatal("invalid Magpie link")
 		}
 		q := u.Query()
-		if q.Get("name") != "TFM" || q.Get("id") != "tfm" || q.Get("chat") != state["baseURL"] || q.Get("models") != "auto" {
+		if q.Get("name") != "token-free-model" || q.Get("id") != "token-free-model" || q.Get("chat") != state["baseURL"] || q.Get("models") != "auto" {
 			t.Fatal("incorrect provider settings")
 		}
 		if noKey == true {
@@ -69,7 +69,7 @@ func fixture(t *testing.T, root, script string) {
 	if err := os.MkdirAll(filepath.Join(root, "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"tfm"}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"name":"token-free-model"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "bin/server.js"), []byte(script), 0600); err != nil {
@@ -81,7 +81,7 @@ func TestReadDocument(t *testing.T) {
 	repo, work := t.TempDir(), t.TempDir()
 	fixture(t, repo, "")
 	t.Chdir(repo)
-	t.Setenv("TFM_HOME", work)
+	t.Setenv("TOKEN_FREE_MODEL_HOME", work)
 	var gateway Gateway
 	write := func(dir, name, body string) {
 		t.Helper()
@@ -144,17 +144,16 @@ func TestDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, legacy := filepath.Join(user, "TFM"), filepath.Join(user, "Open Free LLM")
+	current := filepath.Join(user, "token-free-model")
 	check(exe, "/", "", gateway, current)
-	if err := os.MkdirAll(legacy, 0700); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"Open Free LLM", "TFM", "token-free-model"} {
+		config := filepath.Join(user, name)
+		if err := os.MkdirAll(config, 0700); err != nil {
+			t.Fatal(err)
+		}
+		check(exe, "/", "", gateway, config)
 	}
-	check(exe, "/", "", gateway, legacy)
 	check(exe, "/", "/my/config", gateway, "/my/config")
-	if err := os.MkdirAll(current, 0700); err != nil {
-		t.Fatal(err)
-	}
-	check(exe, "/", "", gateway, current)
 	fixture(t, repo, "")
 	check(exe, "/", "", gateway, repo)
 	check(exe, "/", "/my/config", gateway, "/my/config")
@@ -167,17 +166,17 @@ func TestDirectories(t *testing.T) {
 }
 
 func TestLegacyHome(t *testing.T) {
-	repo, legacy, current := t.TempDir(), t.TempDir(), t.TempDir()
+	repo := t.TempDir()
 	fixture(t, repo, "")
 	t.Chdir(repo)
-	t.Setenv("OPEN_FREE_LLM_HOME", legacy)
+	t.Setenv("TOKEN_FREE_MODEL_HOME", "")
 	t.Setenv("TFM_HOME", "")
-	if _, work, err := gatewayDirectories(); err != nil || work != legacy {
-		t.Fatalf("legacy home = %q, %v", work, err)
-	}
-	t.Setenv("TFM_HOME", current)
-	if _, work, err := gatewayDirectories(); err != nil || work != current {
-		t.Fatalf("TFM home = %q, %v", work, err)
+	for _, key := range []string{"OPEN_FREE_LLM_HOME", "TFM_HOME", "TOKEN_FREE_MODEL_HOME"} {
+		config := t.TempDir()
+		t.Setenv(key, config)
+		if _, work, err := gatewayDirectories(); err != nil || work != config {
+			t.Fatalf("%s home = %q, %v", key, work, err)
+		}
 	}
 }
 
@@ -210,7 +209,7 @@ process.stdin.on('data', (data) => send({status:"ready", command:data.toString()
 process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
 `)
 	t.Chdir(repo)
-	t.Setenv("TFM_HOME", work)
+	t.Setenv("TOKEN_FREE_MODEL_HOME", work)
 	t.Setenv("HTTPS_PROXY", "http://proxy.invalid")
 	if err := os.WriteFile(filepath.Join(work, ".env"), []byte("TEST_DESKTOP_FILE=loaded\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -242,7 +241,7 @@ process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
 	}
 	wait("flag", "--desktop")
 	if g.Snapshot()["fromFile"] != "loaded" {
-		t.Fatal("failed to load .env from TFM_HOME")
+		t.Fatal("failed to load .env from TOKEN_FREE_MODEL_HOME")
 	}
 	if err := g.Refresh(); err != nil {
 		t.Fatal(err)

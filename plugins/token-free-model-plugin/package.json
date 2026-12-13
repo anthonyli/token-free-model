@@ -1,0 +1,19 @@
+{
+  "name": "token-free-model-plugin",
+  "version": "0.0.1",
+  "license": "Apache-2.0",
+  "private": true,
+  "repository": { "type": "git", "url": "git+https://github.com/anthonyli/token-free-model-plugin.git" },
+  "homepage": "https://github.com/anthonyli/token-free-model-plugin#readme",
+  "bugs": { "url": "https://github.com/anthonyli/token-free-model-plugin/issues" },
+  "description": "token-free-model provider for Magpie. Connect local models and authorized free tiers with automatic quota failover.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "files": ["index.mjs", "README.md", "LICENSE", "PRIVACY.md"],
+  "keywords": ["opencode", "opencode-plugin", "auth", "provider", "magpie-plugin", "token-free-model"],
+  "magpie": { "name": "token-free-model" }
+}

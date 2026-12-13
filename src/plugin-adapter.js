@@ -94,7 +94,7 @@ export async function openAdapter(options) {
     config: { get: async () => ({ data: config }) },
     app: { log: async () => ({}) }, tui: { showToast: async () => ({}) },
   };
-  const input = { client, worktree: directory, directory, project: { id: 'tfm', worktree: directory },
+  const input = { client, worktree: directory, directory, project: { id: 'token-free-model', worktree: directory },
     serverUrl: new URL('http://localhost'), $: globalThis.Bun?.$,
     magpie: { option: (...args) => options.settings?.[args.at(-1)], options: () => ({ ...options.settings }), load() {}, tag() {} } };
   const module = await import(pathToFileURL(entry).href);

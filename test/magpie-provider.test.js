@@ -3,23 +3,27 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createGateway, createGatewayServer } from '../src/index.js';
-import { TFMPlugin } from '../plugins/opencode-tfm-auth/index.mjs';
+import { TokenFreeModelPlugin } from '../plugins/token-free-model-plugin/index.mjs';
 import { bodyOf, provider, reply, streamReply, upstream } from './helpers.js';
 
-test('Magpie 发现、安装和注册都指向同一 TFM 供应商', async () => {
-  const manifest = new URL('../plugins/opencode-tfm-auth/package.json', import.meta.url);
+test('项目、命令行和 Magpie 供应商共用名称，短命令 tfm 可用', async () => {
+  const gateway = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(gateway.name, 'token-free-model');
+  assert.equal(gateway.bin.tfm, './bin/server.js');
+  assert.equal(gateway.bin[gateway.name], gateway.bin.tfm);
+  const manifest = new URL('../plugins/token-free-model-plugin/package.json', import.meta.url);
   const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
-  assert.equal(pkg.name, 'opencode-tfm-auth');
-  assert.equal(pkg.magpie.name, 'TFM');
+  assert.equal(pkg.name, gateway.name + '-plugin');
+  assert.equal(pkg.magpie.name, gateway.name);
   assert.equal(pkg.exports['.'], pkg.main);
   assert.equal(pkg.exports['./server'], pkg.main);
-  const { TFMPlugin: plugin } = await import(new URL(pkg.main, manifest).href);
+  const { TokenFreeModelPlugin: plugin } = await import(new URL(pkg.main, manifest).href);
   const hooks = await plugin();
   const config = {};
   hooks.config(config);
-  assert.equal(hooks.provider.id, 'tfm');
+  assert.equal(hooks.provider.id, 'token-free-model');
   assert.equal(hooks.auth.provider, hooks.provider.id);
-  assert.equal(config.provider.tfm.name, pkg.magpie.name);
+  assert.equal(config.provider[hooks.provider.id].name, pkg.magpie.name);
 });
 
 async function open(t, baseURL, options = { localNoKey: true }) {
@@ -42,10 +46,10 @@ test('Magpie 原生插件只需连接本机，目录与指定模型 ID 保持一
     body.stream ? streamReply(res, 'answer') : reply(res, 'answer');
   });
   const baseURL = await open(t, target);
-  const hooks = await TFMPlugin();
+  const hooks = await TokenFreeModelPlugin();
   const config = {};
   await hooks.config(config);
-  assert.equal(hooks.auth.provider, 'tfm');
+  assert.equal(hooks.auth.provider, 'token-free-model');
   assert.ok(hooks.auth.methods.every((m) => m.keyless));
   const result = await hooks.auth.methods[1].authorize({ baseURL });
   assert.equal(result.type, 'success');
@@ -73,7 +77,7 @@ test('Magpie 原生插件只需连接本机，目录与指定模型 ID 保持一
 });
 
 test('免 Key 插件拒绝远程 URL、非网关接口和需要密钥的网关', async (t) => {
-  const hooks = await TFMPlugin();
+  const hooks = await TokenFreeModelPlugin();
   const connect = hooks.auth.methods[1];
   const field = connect.prompts[0];
   assert.equal(field.validate('http://[::1]:3426/v1/'), undefined);
@@ -90,7 +94,7 @@ test('免 Key 插件拒绝远程 URL、非网关接口和需要密钥的网关',
 });
 
 test('插件不透传宿主密钥，拒绝跨地址重定向', async (t) => {
-  const hooks = await TFMPlugin();
+  const hooks = await TokenFreeModelPlugin();
   let redirected = false;
   const target = await upstream(t, (_, res) => { redirected = true; res.end(); });
   let headers;

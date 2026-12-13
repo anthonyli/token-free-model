@@ -3,8 +3,8 @@ set -eu
 cd "$(dirname "$0")"
 [ "$(uname -s)" = Darwin ] || { echo '请在 macOS 上构建。' >&2; exit 1; }
 
-name='TFM'
-id='me.sangmu.tfm'
+name='token-free-model'
+id='me.sangmu.token-free-model'
 version=$(plutil -extract version raw -o - ../package.json)
 mkdir -p ../dist
 stage=$(mktemp -d ../dist/.desktop.XXXXXX)

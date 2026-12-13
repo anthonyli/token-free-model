@@ -1,4 +1,4 @@
-module tfm/desktop
+module token-free-model/desktop
 
 go 1.27.3
 

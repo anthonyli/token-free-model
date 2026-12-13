@@ -1,4 +1,4 @@
-import { createGateway } from 'tfm';
+import { createGateway } from 'token-free-model';
 import config from './agnes.config.json' with { type: 'json' };
 
 // free 是对账号免费权益的显式声明，不是对供应商扣费的保证。

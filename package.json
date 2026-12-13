@@ -1,25 +1,25 @@
 {
-  "name": "tfm",
+  "name": "token-free-model",
   "version": "0.0.1",
   "license": "Apache-2.0",
   "private": true,
-  "repository": { "type": "git", "url": "git+https://github.com/anthonyli/TFM.git" },
-  "homepage": "https://github.com/anthonyli/TFM#readme",
-  "bugs": { "url": "https://github.com/anthonyli/TFM/issues" },
-  "description": "TFM（Token Free Model）独立模型网关，支持本地推理、云端免费额度和 OpenCode 供应商插件",
+  "repository": { "type": "git", "url": "git+https://github.com/anthonyli/token-free-model.git" },
+  "homepage": "https://github.com/anthonyli/token-free-model#readme",
+  "bugs": { "url": "https://github.com/anthonyli/token-free-model/issues" },
+  "description": "token-free-model 独立模型网关，支持本地推理、云端免费额度和 OpenCode 供应商插件",
   "type": "module",
   "engines": { "node": ">=22.15.0" },
   "exports": {
     ".": "./src/index.js",
     "./http": "./src/http.js"
   },
-  "bin": { "tfm": "./bin/server.js" },
+  "bin": { "token-free-model": "./bin/server.js", "tfm": "./bin/server.js" },
   "scripts": {
     "start": "node --env-file-if-exists=.env bin/server.js",
     "models": "node --env-file-if-exists=.env bin/server.js --models",
     "catalog": "node --env-file-if-exists=.env bin/server.js --catalog",
     "plugin": "node --env-file-if-exists=.env bin/server.js plugin",
-    "magpie:pack": "mkdir -p dist && npm pack ./plugins/opencode-tfm-auth --pack-destination dist",
+    "magpie:pack": "mkdir -p dist && npm pack ./plugins/token-free-model-plugin --pack-destination dist",
     "desktop:build": "./desktop/build.sh",
     "test:bun": "bun test --no-env-file ./test/",
     "smoke": "node --env-file-if-exists=.env examples/smoke.js",
@@ -29,9 +29,9 @@
   "files": [
     "src/*.js", "bin/server.js", "examples/node-app.js", "examples/smoke.js",
     "examples/agnes.config.json", "examples/mixed.config.json", "examples/workbuddy.config.json",
-    "plugins/opencode-tfm-auth/index.mjs", "plugins/opencode-tfm-auth/package.json",
-    "plugins/opencode-tfm-auth/README.md", "plugins/opencode-tfm-auth/LICENSE",
-    "plugins/opencode-tfm-auth/PRIVACY.md", "docs/plugins.md", "deploy/up.sh", "deploy/README.md",
+    "plugins/token-free-model-plugin/index.mjs", "plugins/token-free-model-plugin/package.json",
+    "plugins/token-free-model-plugin/README.md", "plugins/token-free-model-plugin/LICENSE",
+    "plugins/token-free-model-plugin/PRIVACY.md", "docs/plugins.md", "deploy/up.sh", "deploy/README.md",
     "Dockerfile", ".dockerignore", "compose.yaml", ".env.example", "LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES"
   ]
 }

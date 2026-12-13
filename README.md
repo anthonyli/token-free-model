@@ -1,8 +1,8 @@
-# TFM · Token 自由
+# token-free-model · Token 自由
 
-TFM（Token Free Model，中文名「Token 自由」）是一款**主要供个人自用**的开源模型网关。你可以在自己的设备或服务器上，用一个 API 管理本地模型和自己获授权的云端账号。
+token-free-model（简称 TFM，中文名「Token 自由」）是一款**主要供个人自用**的开源模型网关。你可以在自己的设备或服务器上，用一个 API 管理本地模型和自己获授权的云端账号。
 
-[从源码运行](#本机直接使用) · [Magpie 插件](https://github.com/anthonyli/opencode-tfm-auth) · [服务器安装](deploy/README.md) · [隐私政策](PRIVACY.md)
+[从源码运行](#本机直接使用) · [Magpie 插件](https://github.com/anthonyli/token-free-model-plugin) · [服务器安装](deploy/README.md) · [隐私政策](PRIVACY.md)
 
 使用 `auto` 时，额度不足或请求失败可能让同一段对话传给多个已启用的服务商。需要限制在本机时使用 `auto-local`，并检查本地推理服务是否向外转发。首次使用请阅读[隐私政策](PRIVACY.md)。
 
@@ -13,10 +13,12 @@ TFM（Token Free Model，中文名「Token 自由」）是一款**主要供个�
 目前提供源码，桌面界面和图标仍在设计中。安装 Node.js 22.15+ 后，在终端执行以下命令。无需安装 npm 依赖。
 
 ```sh
-git clone https://github.com/anthonyli/TFM.git
-cd TFM
+git clone https://github.com/anthonyli/token-free-model.git
+cd token-free-model
 npm start
 ```
+
+需要命令行快捷方式时，可在项目根目录执行 `npm link`。此后 `tfm` 和 `token-free-model` 指向同一条命令，例如 `tfm --help` 或 `tfm plugin list`。直接调用 CLI 时请先设置环境变量，使用项目里的 `.env` 时可执行 `npm start`。
 
 网关默认监听 `http://127.0.0.1:3426/v1`。新安装只需配置上游来源，不用再创建一把网关密钥。本机应用模型填 `auto`，API Key 可留空，必填时填 `local` 占位。先启用至少一个来源，详见[选择来源](#选择来源)。
 
@@ -27,17 +29,17 @@ npm start
 ## 添加到 Magpie
 
 1. 启动 TFM，确认至少有一个可用来源，本机允许免 Key 访问。
-2. 打开 Magpie 的 **插件 → 发现**，搜索 **TFM**，在 GitHub 非官方插件中找到 [anthonyli/opencode-tfm-auth](https://github.com/anthonyli/opencode-tfm-auth) 并安装。
-3. 在 **已安装 → TFM** 选择「连接本机 · 免 Key」。用 `tfm/auto` 自动切换，或从目录中选择具体模型。
+2. 打开 Magpie 的 **插件 → 发现**，搜索 **token-free-model**，在 GitHub 非官方插件中找到 [anthonyli/token-free-model-plugin](https://github.com/anthonyli/token-free-model-plugin) 并安装。
+3. 在 **已安装 → token-free-model** 选择「连接本机 · 免 Key」。用 `token-free-model/auto` 自动切换，或从目录中选择具体模型。
 
-若发现页暂未刷新，在「添加插件」粘贴 `github:anthonyli/opencode-tfm-auth`。也可以使用 Magpie CLI。
+若发现页暂未刷新，在「添加插件」粘贴 `github:anthonyli/token-free-model-plugin`。也可以使用 Magpie CLI。
 
 ```sh
-magpie plugin add github:anthonyli/opencode-tfm-auth
-magpie plugin login tfm 1
+magpie plugin add github:anthonyli/token-free-model-plugin
+magpie plugin login token-free-model 1
 ```
 
-[插件](plugins/opencode-tfm-auth/README.md)只连接回环地址。也可直接点 TFM 桌面端「添加到 Magpie」导入自定义供应商，导入链接不会包含真实密钥。两种方式任选其一。远程部署请选择自定义供应商并使用 HTTPS 和网关密钥。
+[插件](plugins/token-free-model-plugin/README.md)只连接回环地址。也可直接点 TFM 桌面端「添加到 Magpie」导入自定义供应商，导入链接不会包含真实密钥。两种方式任选其一。远程部署请选择自定义供应商并使用 HTTPS 和网关密钥。
 
 ## 模型目录
 
@@ -70,11 +72,11 @@ node bin/server.js plugin list
 
 ## 在 Mac 上运行
 
-在 macOS 上安装 Go 1.27.3+ 后，在源码根目录执行 `npm run desktop:build`，再打开 `dist/TFM.app`。MyGo 负责桌面窗口，网关复用电脑上的 Node.js 22.15+ 或 Bun 1.4.5+。应用采用临时签名，没有经过 Apple 公证。应用在项目的 dist 目录中使用项目根目录下的 `.env`，移到其他位置则使用 `~/Library/Application Support/TFM/.env`。也可以用 `TFM_HOME` 指定配置目录。应用不会打包密钥或模型文件。
+在 macOS 上安装 Go 1.27.3+ 后，在源码根目录执行 `npm run desktop:build`，再打开 `dist/token-free-model.app`。MyGo 负责桌面窗口，网关复用电脑上的 Node.js 22.15+ 或 Bun 1.4.5+。应用采用临时签名，没有经过 Apple 公证。应用在项目的 dist 目录中使用项目根目录下的 `.env`，移到其他位置则使用 `~/Library/Application Support/token-free-model/.env`。也可以用 `TOKEN_FREE_MODEL_HOME` 指定配置目录。应用不会打包密钥或模型文件。
 
 首次配置可复制 `.env.example` 为 `.env`，只填所需的来源。已有文件请保留原文件并补需要的项。桌面端仅监听回环地址。修改环境变量后退出并重新打开应用。点击「同步模型」会更新模型列表，默认每 10 分钟同步一次。退出应用会关闭它启动的网关。
 
-**旧版升级**　先退出旧网关。若新目录尚不存在，桌面端沿用原来的 `Open Free LLM` 配置目录，网关沿用 `.open-free-llm` 数据目录，不复制密钥。原 `OPEN_FREE_LLM_HOME` 也可继续使用，`TFM_HOME` 优先。在 Magpie 中重新添加 TFM 后，更新使用旧供应商 ID 的路由。Docker 用户请先查看[升级说明](deploy/README.md)。
+**旧版升级**　先退出旧网关。若新目录尚不存在，桌面端沿用原来的 `TFM` 或 `Open Free LLM` 配置目录，网关沿用 `.open-free-llm` 数据目录，不复制密钥。原 `TFM_HOME` 和 `OPEN_FREE_LLM_HOME` 也可继续使用，`TOKEN_FREE_MODEL_HOME` 优先。在 Magpie 中添加新版插件后，请将原来使用 `tfm/auto` 的路由改为 `token-free-model/auto`。Docker 用户请先查看[升级说明](deploy/README.md)。
 
 ## 选择来源
 
@@ -127,7 +129,7 @@ curl http://127.0.0.1:3426/v1/chat/completions \
 支持 GET /v1/models、POST /v1/chat/completions、/v1/responses、/v1/messages 以及流式响应。上游统一使用 Chat Completions，部分其他协议特有的功能无法转换。HTTP 响应头 X-Gateway-Provider 和 X-Gateway-Model 可查看实际来源。
 
 ```js
-import { createGateway, defaultConfig } from 'tfm';
+import { createGateway, defaultConfig } from 'token-free-model';
 
 const gateway = await createGateway({ ...defaultConfig(), quotaFile: '.tfm/quotas.sqlite' });
 try {

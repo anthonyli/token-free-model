@@ -1,10 +1,10 @@
 # 在服务器上运行 TFM
 
-**从旧版升级**　请先备份原配置和数据卷。使用旧版默认 Compose 项目名的部署，在原 `.env` 里设置 `COMPOSE_PROJECT_NAME=open-free-llm`，以继续使用原命名卷。自定义项目名则保留原值。使用自定义配置时将原配置目录迁至 `.tfm/config`，同步将 `GATEWAY_CONFIG` 的容器路径改为 `/etc/tfm/gateway.json`。旧的宿主端口变量改为 `TFM_PORT`。重建后检查实际挂载的数据卷和额度记录。
+**从旧版升级**　请先备份原配置和数据卷。要继续使用原命名卷，请在 `.env` 里保留原 Compose 项目名，例如 `COMPOSE_PROJECT_NAME=tfm` 或 `COMPOSE_PROJECT_NAME=open-free-llm`。自定义项目名则保留原值。使用自定义配置时将原配置目录迁至 `.tfm/config`，同步将 `GATEWAY_CONFIG` 的容器路径改为 `/etc/tfm/gateway.json`。旧的宿主端口变量改为 `TFM_PORT`。重建后检查实际挂载的数据卷和额度记录。
 
 本工具主要供个人自用。向他人提供服务前，请查看[隐私政策](../PRIVACY.md)，核实上游授权范围，明确告知使用者数据去向、留存方式和联系渠道。镜像内的 `/app/` 目录包含 `LICENSE`、`PRIVACY.md` 和 `THIRD_PARTY_NOTICES`。
 
-在服务器上准备好 Docker 和支持 `up --wait` 的 Docker Compose。首次部署用 `git clone https://github.com/anthonyli/TFM.git` 获取源码，进入 `TFM` 目录后执行以下命令。
+在服务器上准备好 Docker 和支持 `up --wait` 的 Docker Compose。首次部署用 `git clone https://github.com/anthonyli/token-free-model.git` 获取源码，进入 `token-free-model` 目录后执行以下命令。
 
 ```sh
 sh deploy/up.sh
