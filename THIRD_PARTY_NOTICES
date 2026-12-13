@@ -1,4 +1,4 @@
-桌面版使用 Go、MyGo、purego、golang.org/x/net 和 golang.org/x/text。
+桌面版使用 Go、MyGo、purego、golang.org/x/net、golang.org/x/sys 和 golang.org/x/text。
 对应的许可证随 macOS 应用保存在 Contents/Resources/License-*.txt。
 自行安装的第三方插件和模型适用各自的许可。
 

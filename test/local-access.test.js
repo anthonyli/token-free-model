@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createGatewayServer } from '../src/index.js';
-import { bodyOf, provider, reply, upstream } from './helpers.js';
+import { bodyOf, deferred, provider, reply, upstream } from './helpers.js';
 
 const key = 'test-gateway-key';
 const signed = { Authorization: `Bearer ${key}` };
@@ -74,10 +74,11 @@ test('监听所有网卡时，即使请求来自本机也必须鉴权', async (t
   assert.equal((await call(url, signed)).status, 200);
 });
 
-async function launch(t, { desktop = false, env = {}, server = {} } = {}) {
+async function launch(t, { desktop = false, env = {}, server = {}, beforeReply } = {}) {
   const baseURL = await upstream(t, async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer fake-upstream-secret');
     assert.equal((await bodyOf(req)).model, 'm');
+    await beforeReply;
     reply(res, 'local reply');
   });
   const cwd = await mkdtemp(join(tmpdir(), 'tfm-local-'));
@@ -111,7 +112,7 @@ async function launch(t, { desktop = false, env = {}, server = {} } = {}) {
     if (desktop) return JSON.parse(value);
     return { baseURL: value.match(/http:\/\/[^ ]+\/v1/)?.[0] };
   }
-  return { next, ...await next() };
+  return { next, closed, ...await next() };
 }
 
 test('CLI 新安装默认仅限本机免密，Magpie 占位值不会发往上游', async (t) => {
@@ -171,4 +172,25 @@ test('桌面端单独重试一个渠道，不把它当成全量同步', async (t
   assert.equal(retry.sources[0].retryCount, 1);
   assert.equal(retry.refreshedAt, app.refreshedAt);
   assert.equal((await app.next('refresh')).sources[0].retryCount, 1);
+});
+
+test('桌面端有模型请求时拒绝更新，请求完成后允许更新并正常退出', async (t) => {
+  const release = deferred();
+  const app = await launch(t, { desktop: true, beforeReply: release.promise });
+  assert.equal(app.busy, false);
+  const chat = call(app.baseURL, placeholder, { model: 'auto', messages: [{ role: 'user', content: 'hello' }] });
+  try {
+    assert.equal((await app.next()).busy, true);
+    let result = await app.next('prepare-update');
+    while (result.status === 'ready') result = await app.next();
+    assert.equal(result.status, 'update-busy');
+  } finally {
+    release.resolve();
+  }
+  assert.equal((await chat).status, 200);
+  let state = await app.next();
+  while (state.busy) state = await app.next();
+  assert.equal(state.busy, false);
+  assert.equal((await app.next('prepare-update')).status, 'update-ready');
+  assert.deepEqual(await app.closed, [0, null]);
 });

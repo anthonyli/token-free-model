@@ -72,6 +72,12 @@ async function main() {
     let lastEvent;
     let refreshedAt = Date.now();
     const retries = new Map();
+    let pending = 0;
+    server.on('request', (request, response) => {
+      if (request.method !== 'POST') return;
+      if (++pending === 1) report();
+      response.once('close', () => { if (--pending === 0) report(); });
+    });
     report = (event) => {
       if (stopping) return;
       if (event?.type === 'refreshed') {
@@ -81,12 +87,19 @@ async function main() {
       const sources = gateway.sources().map(({ discoveredModels, ...source }) => ({
         ...source, retryCount: retries.get(source.provider) ?? 0,
       }));
-      print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, sessionKilo, localNoKey: running.localNoKey, canToggleLocalNoKey });
+      print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, sessionKilo, localNoKey: running.localNoKey, canToggleLocalNoKey, busy: pending > 0 });
     };
     report();
     timer = setInterval(report, 15_000);
     input = createInterface({ input: process.stdin, terminal: false });
     input.on('line', (line) => {
+      // Check and close the listener in the same turn, after the app has verified the update.
+      if (!stopping && line === 'prepare-update') {
+        if (pending) return print({ status: 'update-busy' });
+        print({ status: 'update-ready' });
+        process.stdin.unref?.();
+        return void stop();
+      }
       if (!stopping && canToggleLocalNoKey && ['local-no-key-on', 'local-no-key-off'].includes(line)) {
         running.setLocalNoKey(line === 'local-no-key-on');
         report();

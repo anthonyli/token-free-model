@@ -9,6 +9,7 @@
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="refresh" viewBox="0 0 24 24"><path d="M3.5 11a8.5 8.5 0 0 1 14.6-5L21 9m0-6v6h-6m5.5 4a8.5 8.5 0 0 1-14.6 5L3 15m0 6v-6h6"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5m-7 7 7-7 7 7"/></symbol>
 <symbol id="duplicate" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
 <symbol id="open" viewBox="0 0 24 24"><path d="M7 17 18 6M7 6h11v11"/></symbol>
 <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM9 12l2 2 4-5"/></symbol>
@@ -64,6 +65,7 @@
     <p id="hint">接入多个渠道后，额度用完会自动切换。</p>
     <div class="headerActions">
       <button class="button" id="sync" disabled><svg><use href="#refresh"/></svg><span>同步模型</span></button>
+      <button class="button" id="update" hidden><svg aria-hidden="true"><use href="#up"/></svg><span aria-live="polite">更新</span></button>
     </div>
   </header>
   <div id="notice" class="note" role="status" hidden></div>
@@ -94,6 +96,11 @@
       <p>也可以在 Magpie 添加插件 <code>github:anthonyli/token-free-model-plugin</code>。两种接入方式任选其一。</p>
     </div>
     <h2>最近请求</h2><p id="event">暂无请求</p>
+    <h2>软件更新</h2>
+    <button class="panel pair" id="autoDownload" role="switch" aria-checked="true" aria-label="自动下载更新" aria-describedby="updateHint" disabled>
+      <span>自动下载更新<small class="secondary" id="updateHint"></small></span>
+      <i aria-hidden="true"></i>
+    </button>
   </section>
 </main>
 <div id="toast" role="status" hidden></div>
@@ -130,4 +137,5 @@
 </dialog>
 <script src="app.js"></script>
 <script src="documents.js"></script>
+<script src="updates.js"></script>
 </body></html>

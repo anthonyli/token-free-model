@@ -37,7 +37,7 @@ func main() {
 		log.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &Gateway{last: map[string]any{"status": "starting"}}
+	g := &Gateway{last: map[string]any{"status": "starting"}, updates: newUpdater(ctx)}
 	mygo.App.SetName(appName)
 	mygo.Theme.SetSource(savedTheme())
 	mygo.SetFrontend(web)
@@ -46,10 +46,16 @@ func main() {
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{Title: appName, URL: "/", Width: 1080, Height: 800, Maximized: true})
 		worker.Go(func() { g.serve(ctx) })
+		if g.updates != nil {
+			worker.Go(g.updates.watch)
+		}
 	})
 	err = mygo.App.Run()
 	cancel()
 	worker.Wait()
+	if g.updates != nil {
+		g.updates.finish()
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -57,9 +63,11 @@ func main() {
 
 // Only exported methods are available to the embedded page.
 type Gateway struct {
+	updates              *desktopUpdater
 	mu                   sync.Mutex
 	last                 map[string]any
 	stdin                io.Writer
+	updateReady          chan bool
 	settingsMu           sync.Mutex
 	stop                 context.CancelFunc
 	restarting           bool
@@ -256,12 +264,23 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 			continue
 		}
 		switch state["status"] {
+		case "update-ready", "update-busy":
+			g.mu.Lock()
+			if g.updateReady != nil {
+				g.updateReady <- state["status"] == "update-ready"
+				g.updateReady = nil
+			}
+			g.mu.Unlock()
 		case "ready", "error":
 			g.publish(state)
 		}
 	}
 	g.mu.Lock()
 	g.stdin = nil
+	if g.updateReady != nil {
+		close(g.updateReady)
+		g.updateReady = nil
+	}
 	g.mu.Unlock()
 	if scanner.Err() != nil {
 		_ = cmd.Process.Kill()
