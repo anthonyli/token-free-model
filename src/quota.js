@@ -56,9 +56,10 @@ function untilReset(formatter, now, key, period) {
 }
 
 export class QuotaStore {
-  constructor(filePath) {
+  constructor(filePath, { products = false } = {}) {
     if (filePath !== undefined && (typeof filePath !== 'string' || !filePath.trim())) bad('额度存储路径无效');
     this.filePath = filePath && resolve(filePath);
+    this.products = products;
     this.memory = new Map();
     this.closed = false;
   }
@@ -68,13 +69,16 @@ export class QuotaStore {
     const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
     mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(this.filePath);
+    // 产品和上游的名称都允许用户自定义，两套计数不能共用命名空间。
+    const table = this.products ? 'product_usage' : 'quota_usage';
     this.db.exec(`PRAGMA busy_timeout = 250;
-      CREATE TABLE IF NOT EXISTS quota_usage (
+      CREATE TABLE IF NOT EXISTS ${table} (
         group_id TEXT NOT NULL, period TEXT NOT NULL, used INTEGER NOT NULL CHECK (used >= 0),
         PRIMARY KEY(group_id, period)
       ) STRICT`);
-    this.read = this.db.prepare('SELECT period, used FROM quota_usage WHERE group_id = ? AND period IN (?, ?, ?)');
-    this.increment = this.db.prepare(`INSERT INTO quota_usage(group_id, period, used) VALUES (?, ?, 1)
+    this.read = this.db.prepare(`SELECT period, used FROM ${table} WHERE group_id = ? AND period IN (?, ?, ?)`);
+    if (this.products) this.totals = this.db.prepare("SELECT period, used FROM product_usage WHERE group_id = ? AND period GLOB ':*'");
+    this.increment = this.db.prepare(`INSERT INTO ${table}(group_id, period, used) VALUES (?, ?, 1)
       ON CONFLICT(group_id, period) DO UPDATE SET used = used + 1`);
   }
 
@@ -86,27 +90,43 @@ export class QuotaStore {
     return this.#check(group, quota, nowMs, true);
   }
 
-  #check(group, quota, now, reserve) {
+  // 产品请求数与其周期预算在同一事务中扣减。其余事件只增统计，不重复扣请求预算。
+  record(group, metrics, quota) {
+    if (!this.products) bad('仅产品用量支持统计');
+    return this.#check(group, quota, Date.now(), true, metrics);
+  }
+
+  #check(group, quota, now, reserve, metrics = []) {
     const result = { allowed: false, remaining: {} };
-    if (quota.expiresAt) result.expiresAt = quota.expiresAt;
+    if (quota?.expiresAt) result.expiresAt = quota.expiresAt;
     if (this.closed) return { ...result, reason: 'unavailable' };
     try {
-      const formatter = calendar(quota.timeZone);
-      const bucket = periods(formatter, now);
+      const formatter = quota && calendar(quota.timeZone);
+      const bucket = quota && periods(formatter, now);
       if (this.filePath && !this.db) this.#open();
       // 读取、检查和扣减必须在同一写事务内，防止多个进程同时取得最后一个名额。
       if (reserve) this.db?.exec('BEGIN IMMEDIATE');
-      const used = this.db
+      else if (this.products) this.db?.exec('BEGIN');
+      const used = this.db && bucket
         ? new Map(this.read.all(group, ...Object.values(bucket)).map((row) => [row.period, row.used]))
         : this.memory.get(group) ?? new Map();
+      if (this.products && !reserve) {
+        const totals = this.db ? this.totals.all(group).map(row => [row.period, row.used]) : [...used];
+        result.metrics = {};
+        for (const [period, count] of totals) {
+          if (!period.startsWith(':')) continue;
+          if (!Number.isSafeInteger(count) || count < 0) throw new Error('无效的产品计数');
+          result.metrics[period.slice(1)] = count;
+        }
+      }
       for (const key of limits) {
-        if (!quota[key]) continue;
+        if (!quota?.[key]) continue;
         const count = used.get(bucket[key]) ?? 0;
         if (!Number.isSafeInteger(count) || count < 0) throw new Error('无效的额度计数');
         result.remaining[key] = Math.max(0, quota[key] - count);
       }
       const exhausted = limits.find((key) => result.remaining[key] === 0);
-      const expires = quota.expiresAt ? Date.parse(quota.expiresAt) : Infinity;
+      const expires = quota?.expiresAt ? Date.parse(quota.expiresAt) : Infinity;
       if (now >= expires) {
         result.reason = 'expired';
       } else if (exhausted) {
@@ -118,16 +138,19 @@ export class QuotaStore {
       } else {
         result.allowed = true;
         if (reserve) {
-          for (const key of Object.keys(result.remaining)) {
-            const period = bucket[key];
+          const increment = period => {
             if (this.db) this.increment.run(group, period);
             else used.set(period, (used.get(period) ?? 0) + 1);
+          };
+          for (const key of Object.keys(result.remaining)) {
+            increment(bucket[key]);
             result.remaining[key]--;
           }
+          for (const name of metrics) increment(':' + name);
           if (!this.db) this.memory.set(group, used);
         }
       }
-      if (reserve) this.db?.exec('COMMIT');
+      if (reserve || this.products) this.db?.exec('COMMIT');
       return result;
     } catch {
       // 数据损坏、锁超时或磁盘写入失败都不允许退回空的内存计数。
