@@ -35,13 +35,17 @@ const accounts = [
 ];
 
 // Explicit opt-in. No package downloads or account imports at startup.
-const community = [
+export const community = [
   ['workbuddy', 'WORKBUDDY', '@magpie-community/opencode-workbuddy-auth', 'WorkBuddyAuthPlugin'],
   ['workbuddy-ai', 'WORKBUDDY_AI', '@magpie-community/opencode-workbuddy-auth', 'WorkBuddyAIAuthPlugin'],
   ['cline', 'CLINE', '@magpie-community/opencode-cline-auth', 'ClinePlugin'],
 ];
 
-export function defaultConfig(env = process.env, { catalog = false } = {}) {
+export function kiloProvider(catalogOnly = false) {
+  return { id: 'kilo', ...cloud.kilo, catalogOnly, priority: 40 };
+}
+
+export function defaultConfig(env = process.env, { catalog = false, kilo = env.KILO_FREE === '1', probeLocal = true } = {}) {
   const providers = [];
   function local(kind, url) {
     if (!url || url === 'off') return;
@@ -49,14 +53,14 @@ export function defaultConfig(env = process.env, { catalog = false } = {}) {
     providers.push({ id: kind, kind, baseURL: url, apiKeyEnv: env[key] ? key : undefined, maxConcurrency: 1 });
   }
   local('local', env.LOCAL_BASE_URL);
-  local('ollama', env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434/v1');
-  local('lmstudio', env.LMSTUDIO_BASE_URL || 'http://127.0.0.1:1234/v1');
+  local('ollama', env.OLLAMA_BASE_URL || (probeLocal && 'http://127.0.0.1:11434/v1'));
+  local('lmstudio', env.LMSTUDIO_BASE_URL || (probeLocal && 'http://127.0.0.1:1234/v1'));
 
   if (env.AGNES_API_KEY) providers.push({ ...agnes.providers[0], priority: 20 });
   if (env.OPENROUTER_API_KEY || catalog) {
     providers.push({ id: 'openrouter', ...cloud.openrouter, catalogOnly: !env.OPENROUTER_API_KEY, apiKeyEnv: env.OPENROUTER_API_KEY ? 'OPENROUTER_API_KEY' : undefined, priority: 30 });
   }
-  if (env.KILO_FREE === '1' || catalog) providers.push({ id: 'kilo', ...cloud.kilo, catalogOnly: env.KILO_FREE !== '1', priority: 40 });
+  if (kilo || catalog) providers.push(kiloProvider(!kilo));
   for (const [id, prefix, pkg, entry] of community) {
     if (env[prefix + '_PLUGIN'] !== '1') continue;
     const key = prefix + '_API_KEY';

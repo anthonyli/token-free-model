@@ -1,9 +1,8 @@
 import { createGateway } from 'token-free-model';
-import config from './agnes.config.json' with { type: 'json' };
 
-// free 是对账号免费权益的显式声明，不是对供应商扣费的保证。
+// 使用与同一工作目录下的 tfm start 一致的来源、分组和预算。
 export function createEditorLLM() {
-  return createGateway(config);
+  return createGateway();
 }
 
 export async function rewriteHTML(gateway, { html, instruction, model = 'auto', signal }) {

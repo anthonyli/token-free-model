@@ -9,6 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { startGatewayServer } from '../src/index.js';
+import { systemProxy } from '../src/cli.js';
 import { deferred, provider, reply, upstream } from './helpers.js';
 
 const launch = promisify(execFile);
@@ -27,7 +28,8 @@ async function directory(t) {
 }
 
 test('tfm init 独占创建配置并生成独立密钥，重跑保留现有配置和密钥', async t => {
-  const { run, envFile, config } = await directory(t);
+  const { run, options, config } = await directory(t);
+  const envFile = join(options.cwd, '.tfm', '.env');
   await writeFile(config, 'existing');
   const { stdout, stderr } = await run(['init'], { GATEWAY_CONFIG: config, GATEWAY_API_KEY: 'keep-private' });
   if (process.platform !== 'win32') assert.equal((await stat(envFile)).mode & 0o777, 0o600);
@@ -39,7 +41,7 @@ test('tfm init 独占创建配置并生成独立密钥，重跑保留现有配�
   assert.doesNotMatch(sample, /keep-private/);
   const other = await directory(t);
   await other.run(['init']);
-  assert.ok(!(await readFile(other.envFile, 'utf8')).includes(key));
+  assert.ok(!(await readFile(join(other.options.cwd, '.tfm', '.env'), 'utf8')).includes(key));
   const original = 'GATEWAY_API_KEY=keep-private\n';
   await writeFile(envFile, original);
   assert.doesNotMatch((await run(['init'])).stdout, /keep-private/);
@@ -161,4 +163,28 @@ test('程序化启动复用网关，主 Key 和额外 Key 同时可用，关闭�
   assert.equal((await (await request).json()).choices[0].message.content, 'OK');
   await closing;
   assert.equal(running.gateway.closed, true);
+});
+
+test('init 在指定工作目录创建配置，保留旧 .env，不在调用目录落密钥', async t => {
+  const first = await directory(t);
+  const other = await directory(t);
+  const env = { TOKEN_FREE_MODEL_HOME: other.options.cwd };
+  await writeFile(other.envFile, 'GATEWAY_API_KEY=legacy-test-only\n');
+  assert.doesNotMatch((await first.run(['init'], env)).stdout, /legacy-test-only/);
+  assert.equal(await readFile(other.envFile, 'utf8'), 'GATEWAY_API_KEY=legacy-test-only\n');
+  await assert.rejects(stat(join(other.options.cwd, '.tfm/.env')), { code: 'ENOENT' });
+  await rm(other.envFile);
+  await first.run(['init'], env);
+  assert.ok((await stat(join(other.options.cwd, '.tfm/.env'))).isFile());
+  await assert.rejects(stat(join(first.options.cwd, '.tfm/.env')), { code: 'ENOENT' });
+  await assert.rejects(stat(first.envFile), { code: 'ENOENT' });
+});
+
+test('macOS 命令行只采用已启用且地址有效的 HTTPS 代理', () => {
+  const proxy = (host, port, on = 1) => systemProxy('  HTTPSEnable : ' + on + '\n  HTTPSProxy : ' + host + '\n  HTTPSPort : ' + port + '\n');
+  assert.equal(proxy('127.0.0.1', 7897), 'http://127.0.0.1:7897');
+  assert.equal(proxy('[::1]', 8080), 'http://[::1]:8080');
+  assert.equal(proxy('127.0.0.1', 7897, 0), undefined);
+  assert.equal(proxy('name@host', 8080), undefined);
+  assert.equal(proxy('localhost', 65536), undefined);
 });

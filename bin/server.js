@@ -1,25 +1,29 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline';
-import { initCLI, cliEnv, showModels, showStatus } from '../src/cli.js';
-import { loadServerConfig, startGatewayServer } from '../src/server.js';
+import { initCLI, showModels, showStatus, useSystemProxy, visibleSources } from '../src/cli.js';
+import { startGatewayServer } from '../src/server.js';
+import { saveDesktopGroups, saveDesktopKilo } from '../src/desktop-settings.js';
+import { defaultConfig, kiloProvider } from '../src/presets.js';
+import { applyPluginSettings, createPluginController } from '../src/plugin-settings.js';
+import { loadProviderChange, loadWorkspace, settingsFlags, workspaceSettings } from '../src/workspace.js';
 
 const args = process.argv.slice(2);
 const desktop = args.includes('--desktop');
 const print = (data) => console.log(JSON.stringify(data));
 
 async function main() {
+  if (args.length === 1 && args[0] === '--settings-flags') return print(settingsFlags());
   if (args[0] === 'plugin') {
     const { pluginCommand } = await import('../src/plugin-cli.js');
     const rest = args.slice(1);
     const index = rest.indexOf('--config');
     if (index >= 0 && !rest[index + 1]) throw new Error('--config 需要指定配置文件');
-    const env = await cliEnv();
-    const config = index >= 0 ? rest.splice(index, 2)[1] : env.GATEWAY_CONFIG;
-    return pluginCommand(rest, config, env);
+    const { env, path, dir } = workspaceSettings({ path: index >= 0 ? rest.splice(index, 2)[1] : undefined });
+    return pluginCommand(rest, path, env, dir);
   }
   if (args.includes('--help') || args.includes('-h') || args[0] === 'help') {
     console.log(`用法：tfm [命令] [--config 配置文件]
-  init      在当前目录创建 .env，已有文件保持不变
+  init      在工作目录创建 .tfm/.env，保留已有配置
   start     前台启动网关，默认仅监听本机
   status    查看本机网关是否就绪，不调用模型
   models    查看来源、模型与预算（兼容 --models）
@@ -32,16 +36,15 @@ async function main() {
   const command = ['start', 'status', 'models', 'catalog'].includes(args[0]) ? args.shift() : null;
   const catalog = command === 'catalog' || args.includes('--catalog');
   const list = catalog || command === 'models' || args.includes('--models');
-  let path;
+  let configPath;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--config') {
-      path = args[++i];
-      if (!path || path.startsWith('--')) throw new Error('--config 需要指定配置文件');
+      configPath = args[++i];
+      if (!configPath || configPath.startsWith('--')) throw new Error('--config 需要指定配置文件');
     } else if (command || !['--catalog', '--models', '--desktop'].includes(args[i])) throw new Error('未知参数，使用 --help 查看用法');
   }
-  const env = desktop ? process.env : await cliEnv();
-  path ??= env.GATEWAY_CONFIG;
-  const config = await loadServerConfig({ env, path, catalog: catalog || (desktop && env.PUBLIC_CATALOG !== '0') });
+  if (!desktop && command !== 'status') useSystemProxy();
+  const { config, env, path, dir } = loadWorkspace({ path: configPath, catalog, desktop });
   if (command === 'status') return showStatus(config, env);
   if (list) return showModels(config, env, catalog);
 
@@ -57,10 +60,12 @@ async function main() {
   let stopping = false;
   let input;
   let timer;
+  let plugins;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     clearInterval(timer);
+    plugins?.close();
     input?.close();
     process.stdin.pause();
     await running.shutdown();
@@ -68,11 +73,43 @@ async function main() {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   if (desktop) {
-    const sessionKilo = !path && !process.env.KILO_FREE && gateway.config.providers.some((p) => p.id === 'kilo');
+    const kiloSource = path ? 'config' : env.KILO_FREE ? (process.env.KILO_FREE ? 'process' : 'env') : '';
+    const canToggleKilo = !kiloSource;
     let lastEvent;
     let refreshedAt = Date.now();
     const retries = new Map();
     let pending = 0;
+    let pluginOperations = 0;
+    const settings = () => {
+      const current = workspaceSettings({ path });
+      if (current.dir !== dir || current.env.GATEWAY_PLUGIN_DIR !== env.GATEWAY_PLUGIN_DIR) throw new Error();
+      return current;
+    };
+    plugins = createPluginController({
+      dir, settings,
+      apply(id) {
+        const current = settings();
+        if (current.path) throw new Error();
+        const providers = defaultConfig(current.env).providers.filter(p => p.plugin);
+        providers.push(...applyPluginSettings(current.env, dir));
+        gateway.replaceProvider(id, { providers, env: current.env, pluginChange: true })?.catch(() => {});
+        report();
+      },
+    });
+    // Only the desktop's private pipe can manage packages and authorization.
+    // No commands, login data or error details are published in snapshots.
+    async function pluginAction(requestID, raw) {
+      pluginOperations++;
+      try {
+        if (Buffer.byteLength(raw) > 64 * 1024) throw new Error();
+        const result = await plugins.run(JSON.parse(raw));
+        if (!stopping) print({ status: 'plugin-result', requestID, result: result ?? {} });
+      } catch (error) {
+        if (!stopping) print({ status: 'plugin-error', requestID, message: error?.safeMessage || '插件操作失败，请检查配置和插件状态' });
+      } finally {
+        pluginOperations--;
+      }
+    }
     server.on('request', (request, response) => {
       if (request.method !== 'POST') return;
       if (++pending === 1) report();
@@ -84,18 +121,51 @@ async function main() {
         if (event.provider) retries.set(event.provider, (retries.get(event.provider) ?? 0) + 1);
         else refreshedAt = Date.now();
       } else if (event) lastEvent = { type: event.type, provider: event.provider, model: event.model, at: Date.now() };
-      const sources = gateway.sources().map(({ discoveredModels, ...source }) => ({
+      const sources = visibleSources(gateway).map(source => ({
         ...source, retryCount: retries.get(source.provider) ?? 0,
       }));
-      print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, sessionKilo, localNoKey: running.localNoKey, canToggleLocalNoKey, busy: pending > 0 });
+      print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, canToggleKilo, kiloSource,
+        syncingProviders: [...gateway.refreshing.keys()].filter(Boolean),
+        groups: gateway.config.groups, builtinGroups: gateway.builtinGroups(), groupsReadOnly: !!path,
+        localNoKey: running.localNoKey, canToggleLocalNoKey, busy: pending > 0 });
     };
     report();
     timer = setInterval(report, 15_000);
     input = createInterface({ input: process.stdin, terminal: false });
     input.on('line', (line) => {
+      const plugin = /^plugin:(\d{1,20}):/.exec(line);
+      if (!stopping && plugin) return void pluginAction(plugin[1], line.slice(plugin[0].length));
+      const provider = /^provider:(\d{1,20}):(.*)$/.exec(line);
+      if (!stopping && provider) {
+        const [, requestID, id] = provider;
+        try {
+          if (path) throw new Error();
+          // Discovery finishes in the background. Acknowledge the new
+          // snapshot now so slow providers never hold the editor open.
+          gateway.replaceProvider(id, loadProviderChange(id, dir))?.catch(() => {});
+        } catch {
+          return print({ status: 'provider-error', requestID, message: '无法应用渠道配置，请检查该渠道的配置来源和文件权限' });
+        }
+        report();
+        print({ status: 'provider-saved', requestID });
+        return;
+      }
+      const save = /^groups:(\d{1,20}):/.exec(line);
+      if (!stopping && save) {
+        const requestID = save[1];
+        if (path) return print({ status: 'groups-error', requestID, message: '分组由网关配置文件管理' });
+        try {
+          saveDesktopGroups(gateway, line.slice(save[0].length), dir);
+          report();
+          print({ status: 'groups-saved', requestID });
+        } catch (error) {
+          print({ status: 'groups-error', requestID, message: error.code === 'invalid_config' ? error.message : '无法保存路由分组，请检查配置和文件权限' });
+        }
+        return;
+      }
       // Check and close the listener in the same turn, after the app has verified the update.
       if (!stopping && line === 'prepare-update') {
-        if (pending) return print({ status: 'update-busy' });
+        if (pending || pluginOperations) return print({ status: 'update-busy' });
         print({ status: 'update-ready' });
         process.stdin.unref?.();
         return void stop();
@@ -106,16 +176,36 @@ async function main() {
       }
       if (line === 'refresh' && !stopping) gateway.refreshModels().catch(() => {});
       if (!stopping && line.startsWith('refresh:')) gateway.refreshModels(line.slice(8)).catch(() => {});
-      if (sessionKilo && !stopping && ['kilo-on', 'kilo-off'].includes(line)) {
-        gateway.setCatalogOnly('kilo', line === 'kilo-off');
+      const kilo = /^kilo:(\d{1,20}):(.*)$/.exec(line);
+      if (!stopping && kilo) {
+        const [, requestID, action] = kilo;
+        const enabled = action === 'on';
+        try {
+          const current = workspaceSettings();
+          if (!canToggleKilo || current.path || current.dir !== dir || current.env.KILO_FREE ||
+              !['on', 'off'].includes(action)) throw new Error();
+          saveDesktopKilo(enabled, dir);
+          if (env.PUBLIC_CATALOG === '0') {
+            // Without public previews, only query Kilo while opted in.
+            gateway.replaceProvider('kilo', { providers: enabled ? [kiloProvider()] : [], env })?.catch(() => {});
+          } else {
+            gateway.setCatalogOnly('kilo', !enabled);
+          }
+        } catch {
+          return print({ status: 'kilo-error', requestID, message: '无法保存 Kilo 设置，请检查配置来源和文件权限' });
+        }
         report();
+        print({ status: 'kilo-saved', requestID });
       }
     });
     input.on('close', stop);
   } else {
     console.log(`模型网关已启动 ${baseURL}`);
     if (running.localNoKey) console.log('本机直连免 Key，所有本机进程都能使用已配置的模型。请勿通过反向代理转发此端口。');
-    for (const s of gateway.sources()) console.log(`${s.provider}  ${s.refreshError ?? `已启用 ${s.enabledModels.length} 个模型`}`);
+    for (const s of gateway.sources()) {
+      const count = new Set([...s.enabledModels, ...s.mediaModels]).size;
+      console.log(`${s.provider}  ${s.refreshError ?? `已启用 ${count} 个模型`}`);
+    }
   }
 }
 

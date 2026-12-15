@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { SessionRoutes } from './affinity.js';
 import { RouteOutcome, reportedUsage } from './route-outcome.js';
 import { normalizeConfig } from './config.js';
+import { loadWorkspace } from './workspace.js';
 import { discoverModels } from './catalog.js';
 import { automatic, builtinRoutes, groupOrder } from './groups.js';
 import { matchesBuiltinGroup } from './builtin-groups.js';
@@ -163,6 +164,7 @@ export class Gateway {
   #builtinCache;
 
   constructor(input, { fetch: fetchImpl = globalThis.fetch, env = process.env, onEvent, allowEmptyProviders } = {}) {
+    if (input === undefined) ({ config: input, env } = loadWorkspace({ env }));
     this.config = normalizeConfig(input, env, { allowEmptyProviders });
     this.routes = new SessionRoutes(this.config.routing);
     this.videos = new VideoJobs();

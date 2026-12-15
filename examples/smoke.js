@@ -1,8 +1,11 @@
 import { createGateway } from '../src/index.js';
 import config from './agnes.config.json' with { type: 'json' };
+import { loadWorkspace } from '../src/workspace.js';
 
-if (!process.env.AGNES_API_KEY) throw new Error('请先在环境中设置 AGNES_API_KEY，此脚本会发送少量真实请求');
+const { env } = loadWorkspace();
+if (!env.AGNES_API_KEY) throw new Error('请先在 TF 配置 Agnes 密钥，此脚本会发送少量真实请求');
 const gateway = await createGateway({ ...config, refreshIntervalMs: 0, requestTimeoutMs: 60_000, attemptTimeoutMs: 15_000, firstTokenTimeoutMs: 15_000 }, {
+  env,
   onEvent: (event) => console.log(JSON.stringify(event)),
 });
 try {

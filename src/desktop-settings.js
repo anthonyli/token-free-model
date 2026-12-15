@@ -1,0 +1,87 @@
+import { randomUUID } from 'node:crypto';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { dataDirectory } from './data-directory.js';
+import { builtinRoutes, normalizeGroups } from './groups.js';
+import { GatewayError } from './errors.js';
+
+const groupFile = 'groups.local.json';
+const kiloFile = 'kilo.local.json';
+const maxBytes = 256 * 1024;
+
+export function readPrivateSettings(dir, filename = 'providers.local.json') {
+  const path = join(dir, filename);
+  let fd;
+  try {
+    const info = lstatSync(path, { throwIfNoEntry: false });
+    if (!info) return {};
+    if (!info.isFile() || info.size > 1024 * 1024 || (process.platform !== 'win32' && (info.mode & 0o077))) throw new Error();
+    fd = openSync(path, 'r');
+    const opened = fstatSync(fd);
+    if (info.dev !== opened.dev || info.ino !== opened.ino || info.size !== opened.size) throw new Error();
+    const entries = JSON.parse(readFileSync(fd, 'utf8'));
+    if (entries && typeof entries === 'object' && !Array.isArray(entries)) return entries;
+  } catch { /* Never echo the contents of a secret file or a JSON parse error. */ }
+  finally { if (fd !== undefined) closeSync(fd); }
+  throw new Error(`无法读取 ${filename}，请检查格式和文件权限（0600）`);
+}
+
+function filePath(name, dir = dataDirectory()) {
+  const folder = lstatSync(dir, { throwIfNoEntry: false });
+  if (folder && !folder.isDirectory()) throw new Error('无效的 TF 配置目录');
+  const file = join(dir, name);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.size > (name === 'plugins.local.json' ? 1024 * 1024 : maxBytes))) throw new Error(`无效的 ${name} 文件`);
+  return { dir, file, stat };
+}
+
+// Called from the desktop control pipe only. A small atomic write keeps saves
+// ordered, and the gateway cannot observe a change that failed to reach disk.
+export function save(name, value, directory) {
+  const { dir, file } = filePath(name, directory);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmp = file + '.' + randomUUID();
+  try {
+    writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+export function readDesktopGroups(directory) {
+  const { file, stat } = filePath(groupFile, directory);
+  if (!stat) return {};
+  try {
+    return normalizeGroups(JSON.parse(readFileSync(file, 'utf8')));
+  } catch {
+    throw new Error('无法读取 groups.local.json，请检查分组配置');
+  }
+}
+
+export function saveDesktopGroups(gateway, raw, directory) {
+  if (Buffer.byteLength(raw) > maxBytes) throw new Error('路由分组配置过大');
+  const groups = normalizeGroups(JSON.parse(raw));
+  for (const { id } of builtinRoutes(gateway.config)) {
+    if (Object.hasOwn(groups, id.slice(6))) {
+      throw new GatewayError('此名称已用于内置分组，请换一个名称', { code: 'invalid_config' });
+    }
+  }
+  save(groupFile, groups, directory);
+  gateway.config.groups = groups;
+}
+
+export function readDesktopKilo(directory) {
+  try {
+    const { file, stat } = filePath(kiloFile, directory);
+    return !!stat && JSON.parse(readFileSync(file, 'utf8'))?.enabled === true;
+  } catch {
+    // A missing or damaged opt-in must never enable cloud requests.
+    return false;
+  }
+}
+
+export function saveDesktopKilo(enabled, directory) {
+  if (typeof enabled !== 'boolean') throw new Error('无效的 Kilo 开关状态');
+  save(kiloFile, { enabled }, directory);
+}
