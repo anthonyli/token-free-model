@@ -1,0 +1,8 @@
+import { channelConfig } from './channel-config.js';
+
+// Account grants still require a separate opt-in, model list and budget.
+export const providerPresets = channelConfig('providers.json');
+export const { accountSources } = providerPresets;
+
+export const envPrefix = id => id.toUpperCase().replaceAll('-', '_');
+export const isCloudAccount = value => typeof value === 'string' && /^[a-f\d]{32}$/i.test(value);

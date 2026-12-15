@@ -1,0 +1,743 @@
+{
+  "offerDate": "2026-12-15",
+  "sourceURL": "https://aihot.news/free-tokens",
+  "appReason": "仅限原产品内使用，额度不能转给 TF。",
+  "unverifiedReason": "尚未核实官方免费 API 或可用的授权方式。",
+  "offers": [
+    {
+      "id": "agnes",
+      "name": "Agnes AI",
+      "type": "api",
+      "offer": "默认用户限时免费",
+      "models": {
+        "text": ["Agnes 3.0 Flash"],
+        "image": ["Image 2.0 Flash", "Image 2.1 Flash", "Image 2.5 Flash"],
+        "video": ["Video 2.5 Flash"]
+      },
+      "note": "仅限默认账号试用。订阅、Pro 系列和普通版 Video 2.5 不享受此优惠。",
+      "url": "https://wiki.agnes-ai.cn/zh-Hans/docs/pricing",
+      "connection": {"provider": "agnes", "access": "preset"}
+    },
+    {
+      "id": "siliconflow",
+      "name": "硅基流动",
+      "type": "api",
+      "offer": "指定基础版模型零价",
+      "models": {
+        "text": ["GLM-Z1-9B-0414", "Hunyuan-MT-7B", "PaddleOCR-VL-1.5", "SenseVoiceSmall", "XingChenGSR-V1.0"],
+        "image": ["Kolors"],
+        "other": ["bge-m3", "bge-large-en-v1.5", "bge-large-zh-v1.5", "bge-reranker-v2-m3"]
+      },
+      "note": "需实名。语音识别输出文字，向量和重排另列。各模型独立限速，不含加速版。",
+      "url": "https://www.siliconflow.cn/pricing",
+      "connection": {"provider": "siliconflow-free", "access": "preset", "detail": "翻译与 OCR 请指定型号调用。"}
+    },
+    {
+      "id": "siliconflow",
+      "name": "硅基流动",
+      "type": "api",
+      "offer": "星辰模型限时免费",
+      "models": {"text": ["Xing4.1-Preview"]},
+      "note": "需实名，12 月 16 日起收费。",
+      "until": "2026-12-15",
+      "url": "https://www.siliconflow.cn/news/aa52fbe4-3577-4929-8934-b4f3d4981e91",
+      "connection": {"provider": "siliconflow-free", "access": "preset", "detail": "只允许指定调用，限免结束时自动停用。"}
+    },
+    {
+      "id": "fortytwo",
+      "name": "Fortytwo",
+      "type": "api",
+      "offer": "免费版无需充值",
+      "models": {"text": ["DeepSeek V4.1 Flash 1017 免费版"]},
+      "note": "仅 :free 版本，每分钟 10 次，每小时 250 次。免费请求可能被收集，避免敏感内容。",
+      "url": "https://docs.fortytwo.network/docs/limits",
+      "connection": {"provider": "fortytwo", "access": "preset"}
+    },
+    {
+      "id": "qiniu",
+      "name": "七牛云",
+      "type": "api",
+      "offer": "指定免费版本",
+      "models": {"text": ["Nemotron 3 Ultra 550B A55B 免费版"]},
+      "note": "需实名，确认所选版本带免费标识。",
+      "url": "https://www.qiniu.com/ai/models",
+      "connection": {"provider": "qiniu", "access": "preset"}
+    },
+    {
+      "id": "modelbest",
+      "name": "面壁智能",
+      "type": "api",
+      "offer": "文字识别限免",
+      "models": {"text": ["MiniCPM-OCR-1.0", "MiniCPM-OCR-Jev"]},
+      "note": "调用前请核对控制台限免状态。",
+      "url": "https://platform.modelbest.cn/console/docs/models",
+      "checked": "2026-12-09",
+      "connection": {"provider": "modelbest", "access": "preset", "detail": "支持视觉对话和指定 OCR 评分。"}
+    },
+    {
+      "id": "modelbest",
+      "name": "面壁智能",
+      "type": "api",
+      "offer": "视觉理解限免",
+      "models": {"text": ["MiniCPM-V-4.7-1B", "MiniCPM-V-4.7-35B-A3B"]},
+      "note": "根据图像内容回答问题，输出文字。",
+      "url": "https://platform.modelbest.cn/console/docs/models",
+      "checked": "2026-12-09",
+      "connection": {"provider": "modelbest", "access": "preset", "detail": "支持视觉对话和指定 OCR 评分。"}
+    },
+    {
+      "id": "moss",
+      "name": "模思 MOSS",
+      "type": "api",
+      "offer": "实时语音对话限免",
+      "models": {"text": ["MOSS-Live-1.1"], "audio": ["MOSS-Live-1.1"]},
+      "note": "接收声音和画面，通过 WebSocket 返回语音和文字。每人最多同时连接 3 个会话。",
+      "url": "https://platform.moss.cn/docs/models/moss-live-1.1",
+      "connection": {"reason": "实时音视频需要 WebSocket，TF 暂未支持。"}
+    },
+    {
+      "id": "moss",
+      "name": "模思 MOSS",
+      "type": "api",
+      "offer": "视觉理解测试版限免",
+      "models": {"text": ["MOSS-VL-1.0", "MOSS-VL-Realtime-1.0"]},
+      "note": "普通版使用 Responses 接口，输出文字。",
+      "url": "https://platform.moss.cn/docs/models",
+      "connection": {"provider": "moss", "access": "preset", "detail": "请指定 MOSS-VL-1.0 处理单轮图文请求。"}
+    },
+    {
+      "id": "dots",
+      "name": "小红书 Dots",
+      "type": "api",
+      "offer": "笔记模型预览版免费",
+      "models": {"text": ["dots3-note-prev"]},
+      "note": "仅适用 Dots 开放平台的笔记预览版。",
+      "url": "https://dots.ai/platform/docs",
+      "connection": {"provider": "dots", "access": "preset"}
+    },
+    {
+      "id": "mimo",
+      "name": "小米 MiMo",
+      "type": "api",
+      "offer": "三款语音合成模型限免",
+      "models": {"audio": ["MiMo-V2.5-TTS", "MiMo-V2.5-TTS-VoiceClone", "MiMo-V2.5-TTS-VoiceDesign"]},
+      "note": "每款每分钟最多 100 次。",
+      "url": "https://mimo.mi.com/docs/zh-CN/price/pay-as-you-go",
+      "connection": {"provider": "mimo", "access": "preset", "detail": "使用语音合成接口，需指定模型。"}
+    },
+    {
+      "id": "unisound",
+      "name": "云知声",
+      "type": "api",
+      "offer": "决策模型限免",
+      "models": {"text": ["U2-Decision"]},
+      "note": "需实名，4B 决策模型使用专用的 systemone 接口。",
+      "url": "https://maas.unisound.com/model-hub/u2-decision",
+      "connection": {"reason": "决策模型使用独立的 systemone 接口，U Plan 对话渠道无法调用。"}
+    },
+    {
+      "id": "bilibili",
+      "name": "哔哩哔哩",
+      "type": "api",
+      "offer": "图文翻译免费",
+      "models": {"text": ["Index-Translate-35B-A3B"]},
+      "note": "无需注册，仅处理文字和图片翻译请求。",
+      "url": "https://index-translate.bilibili.com/site/home.html",
+      "connection": {"provider": "bilibili", "access": "preset", "detail": "免 Key，启用后请指定翻译模型。"}
+    },
+    {
+      "id": "somark",
+      "name": "SoMark",
+      "type": "api",
+      "offer": "文档解析免费",
+      "models": {"text": ["OXR"]},
+      "note": "无需注册，解析任务进入公共队列，处理时间不固定。",
+      "url": "https://somark.cn/oxr",
+      "connection": {"reason": "需要提交文档、排队并查询任务，TF 暂未适配。"}
+    },
+    {
+      "id": "scaledown",
+      "name": "ScaleDown",
+      "type": "api",
+      "credit": true,
+      "offer": "新账号赠 5000 万 Token",
+      "models": {"text": ["摘要", "字段提取", "分类", "上下文压缩"]},
+      "note": "按官方定价页，仅使用新账号赠额。工具调用未列入赠额范围。TF 在 12 月底停止接入，等待复核。",
+      "until": "2026-12-31",
+      "url": "https://scaledown.ai/pricing/",
+      "connection": {"provider": "scaledown", "access": "preset", "detail": "请指定任务，关闭流式输出。"}
+    },
+    {
+      "id": "modelscope",
+      "name": "魔搭社区",
+      "type": "api",
+      "credit": true,
+      "offer": "每日 200 魔粒",
+      "models": {"text": ["社区推理入口内的指定模型"]},
+      "note": "需完成实名、邮箱验证和阿里云账号绑定。仅限模型页标有社区推理入口的版本。",
+      "url": "https://modelscope.cn/docs/magicube/intro",
+      "connection": {"provider": "modelscope", "access": "account", "detail": "需指定有免费额度的模型和次数上限。"}
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare Workers AI",
+      "type": "api",
+      "credit": true,
+      "offer": "每日 1 万 Neurons",
+      "models": {"text": ["文本生成", "语音转写"], "image": ["图片生成"], "audio": ["语音合成"], "other": ["向量", "重排"]},
+      "note": "北京时间早上 8 点重置。Free 计划超额即停，Paid 计划可能扣费。需付费方式的模型不适用。",
+      "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+      "connection": {"provider": "cloudflare", "access": "preset", "detail": "仅对接免费计划内已核对的对话和向量模型。"}
+    },
+    {
+      "id": "unisound",
+      "name": "云知声",
+      "type": "api",
+      "credit": true,
+      "offer": "U Plan 免费档每周 2500 积分",
+      "models": {"text": ["对话", "语音转写", "文档识别"], "audio": ["语音合成"]},
+      "note": "需实名，每 5 小时最多 500 积分。语音、文档和放射影像使用各自的赠额。",
+      "url": "https://maas.unisound.com/docs/token-plan/overview",
+      "connection": {"provider": "unisound", "access": "preset", "detail": "仅接入 U Plan 对话模型。语音与文档任务需专用接口。"}
+    },
+    {
+      "id": "rime",
+      "name": "Rime",
+      "type": "api",
+      "credit": true,
+      "offer": "免费档每月 50 美元",
+      "models": {"text": ["语音转写"], "audio": ["语音合成", "语音转换"]},
+      "note": "需年满 18 岁，仅供商业项目开发和评估。无需绑卡，不支持中文。",
+      "url": "https://www.rime.ai/pricing",
+      "connection": {"provider": "rime", "access": "preset", "detail": "需指定调用，限未绑卡的免费账号。"}
+    },
+    {
+      "id": "drex",
+      "name": "Drex",
+      "type": "api",
+      "credit": true,
+      "offer": "新账号 5 美元",
+      "models": {"text": ["决策推理", "文档理解", "搜索"]},
+      "note": "需真人验证。推理使用 systemone 接口，开启按量付费后超额可能扣费。",
+      "url": "https://console.nace.ai/docs/drex/reference/pricing",
+      "connection": {"reason": "需要专用的 System One 决策接口，TF 暂未支持。"}
+    },
+    {
+      "id": "drex",
+      "name": "Drex",
+      "type": "api",
+      "credit": true,
+      "offer": "注册满月后每月 5 美元",
+      "models": {"text": ["决策推理", "文档理解", "搜索"]},
+      "note": "需真人验证，受发放配额限制。当月余额不结转，需关闭按量付费以免超额扣费。",
+      "url": "https://console.nace.ai/docs/drex/reference/pricing",
+      "connection": {"reason": "需要专用的 System One 决策接口，TF 暂未支持。"}
+    },
+    {
+      "id": "livekit",
+      "name": "LiveKit",
+      "type": "api",
+      "credit": true,
+      "offer": "每月 2.50 美元推理额度",
+      "models": {"text": ["语言模型", "语音转写"], "audio": ["语音合成"]},
+      "note": "仅抵扣 LiveKit Inference 的托管模型，自带厂商密钥时不适用。",
+      "url": "https://livekit.com/pricing",
+      "checked": "2026-12-11",
+      "connection": {"reason": "赠额只适用于 LiveKit Inference，TF 暂不支持其项目授权。"}
+    },
+    {
+      "id": "antling",
+      "name": "蚂蚁百灵",
+      "type": "api",
+      "credit": true,
+      "offer": "每月 1 日发 10 元抵扣券",
+      "models": {"text": ["百灵开放平台文本及多模态推理"]},
+      "note": "需实名并使用新计费平台，月中升级不补发。用券抵扣后仍可能产生账单。",
+      "url": "https://developer.ant-ling.com/zh-CN/docs/getting-started/changelog/billing-upgrade/",
+      "connection": {"provider": "antling", "access": "account", "detail": "仅指定调用，需自行确认超额即停。"}
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "type": "api",
+      "credit": true,
+      "offer": "免费档每月 1 万积分",
+      "models": {"text": ["语音转写"], "image": ["图片生成"], "audio": ["语音合成", "音效", "音乐"]},
+      "note": "限非商用，公开发布需署名。免费 API 不支持声音库里的音色，部分功能仅限站内。",
+      "url": "https://elevenlabs.io/pricing",
+      "connection": {"provider": "elevenlabs", "access": "preset", "detail": "仅支持指定调用语音合成。需关闭按量计费和自动充值。"}
+    },
+    {
+      "id": "teleai",
+      "name": "电信星辰 MaaS",
+      "type": "api",
+      "credit": true,
+      "offer": "一次性领取 10 亿 Token",
+      "models": {"text": ["指定星辰预览模型"]},
+      "note": "实名主账号仅可领取一次，需在电脑端兑换。",
+      "until": "2026-12-15",
+      "url": "https://console.teleai.com.cn/model-service-web/coupon",
+      "connection": {"provider": "teleai", "access": "account", "detail": "仅指定调用，需自行确认超额即停。"}
+    },
+    {
+      "id": "landingai",
+      "name": "LandingAI",
+      "type": "api",
+      "credit": true,
+      "offer": "新用户 1000 积分",
+      "models": {"text": ["文档解析", "字段提取"]},
+      "note": "无需绑卡。仅限专用文档处理接口，按处理量扣积分。",
+      "url": "https://landing.ai/pricing-agentic-apis",
+      "connection": {"reason": "TF 暂不支持文档解析与文件上传接口。"}
+    },
+    {
+      "id": "vlmrun",
+      "name": "VLM Run",
+      "type": "api",
+      "credit": true,
+      "offer": "Starter 新用户 10 美元",
+      "models": {"text": ["Orion 图像及视频理解"]},
+      "note": "无需绑卡，每分钟最多 10 次。仅适用 Starter 中的视觉理解任务。",
+      "url": "https://vlm.run/pricing",
+      "connection": {"provider": "vlmrun", "access": "account", "detail": "仅指定调用，需自行确认超额即停。"}
+    },
+    {
+      "id": "vmodel",
+      "name": "VModel",
+      "type": "api",
+      "credit": true,
+      "offer": "新用户 10 美元",
+      "models": {"text": ["文本生成"], "image": ["图片生成"], "video": ["视频生成"]},
+      "note": "注册即可获得，无需绑卡。无可用余额时暂停调用。",
+      "url": "https://vmodel.ai/docs/api/pricing.html",
+      "connection": {"reason": "需要 VModel 的异步任务接口，TF 暂未适配。"}
+    },
+    {
+      "id": "ucloud",
+      "name": "优刻得星图",
+      "type": "api",
+      "credit": true,
+      "offer": "新用户 25 元算力金",
+      "models": {"text": ["星力卡可抵扣的语言模型"]},
+      "note": "注册并实名后限领一次，名额有限。实际抵扣范围见星力卡。",
+      "url": "https://www.ucloud.cn/site/active/astraflow-credit",
+      "connection": {"provider": "ucloud", "access": "account", "detail": "仅指定调用，需自行确认超额即停。"}
+    },
+    {
+      "id": "siliconflow",
+      "name": "硅基流动",
+      "type": "api",
+      "credit": true,
+      "offer": "实名领取 16 元代金券",
+      "models": {"text": ["文本推理"], "image": ["图片生成"], "video": ["视频生成"], "audio": ["语音服务"]},
+      "note": "完成实名认证后在活动中心领取。按实际费用抵扣，用尽后可能扣款。",
+      "until": "2026-12-31",
+      "url": "https://www.siliconflow.cn/developer-talk/od7wj9rr23p95uhihmhrombp",
+      "connection": {"provider": "siliconflow", "access": "account", "detail": "需指定有免费额度的模型和次数上限。"}
+    },
+    {
+      "id": "dashscope",
+      "name": "阿里云百炼",
+      "type": "api",
+      "credit": true,
+      "offer": "新用户指定模型各 100 万 Token",
+      "models": {"text": ["北京地域指定模型"]},
+      "note": "需实名并使用通用 API Key。默认超额收费，请先在百炼开启用完即停。",
+      "url": "https://help.aliyun.com/zh/model-studio/new-free-quota",
+      "checked": "2026-12-11",
+      "connection": {"provider": "dashscope", "access": "account", "detail": "仅指定调用，需自行确认超额即停。"}
+    },
+    {
+      "id": "dashscope",
+      "name": "阿里云百炼",
+      "type": "api",
+      "credit": true,
+      "offer": "高校学生 300 元抵扣金",
+      "models": {"text": ["指定模型推理"], "other": ["训练和部署"]},
+      "note": "需验证在读身份，领取后一年内有效。仅抵扣部分费用，可能产生额外账单。",
+      "until": "2027-03-31",
+      "url": "https://help.aliyun.com/zh/model-studio/introduction-to-yungongkaiwu",
+      "connection": {"provider": "dashscope", "access": "account", "detail": "仅指定调用，需自行确认超额即停。"}
+    },
+    {
+      "id": "tokenhub",
+      "name": "腾讯云 TokenHub",
+      "type": "api",
+      "credit": true,
+      "offer": "语言和多模态理解各 100 万 Token",
+      "models": {"text": ["语言模型", "多模态理解"], "video": ["指定视频生成任务另有 50 积分"]},
+      "note": "实名主账号领取，额度有效期一年。未开通后付费时，免费额度用尽即停。",
+      "until": "2026-12-31",
+      "url": "https://cloud.tencent.com/document/product/1823/130053",
+      "connection": {"provider": "tokenhub", "access": "account", "detail": "仅指定调用，需自行确认超额即停。"}
+    },
+    {
+      "id": "hunyuan3d",
+      "name": "腾讯云混元生 3D",
+      "type": "api",
+      "credit": true,
+      "offer": "各版本 100 或 500 积分",
+      "models": {"other": ["3D 建模", "纹理生成", "动作生成"]},
+      "note": "实名主账号在 TokenHub 领取，有效期一年。3D 任务需要专用接口。",
+      "until": "2026-12-31",
+      "url": "https://cloud.tencent.com/document/product/1823/130053",
+      "connection": {"reason": "TF 暂不支持 3D 生成任务。"}
+    },
+    {
+      "id": "trae",
+      "name": "TRAE 中国版",
+      "type": "app",
+      "offer": "个人版每日限量免费",
+      "models": {"text": ["Kuka-T"]},
+      "note": "仅限个人版桌面端，多设备共享每日次数。北京时间 12 月 17 日中午 12 点结束。",
+      "until": "2026-12-17",
+      "expiresAt": "2026-12-17T12:00:00+08:00",
+      "url": "https://docs.trae.cn/ide_kuka-t-model-two-week-free-trial"
+    },
+    {
+      "id": "trae",
+      "name": "TRAE 中国版",
+      "type": "app",
+      "offer": "新用户限免",
+      "models": {"text": ["MiniMax-M4"]},
+      "note": "仅限 12 月 9 日至 16 日注册的用户在中国版桌面端使用。",
+      "until": "2026-12-16",
+      "url": "https://forum.trae.cn/t/topic/610660"
+    },
+    {
+      "id": "trae",
+      "name": "TRAE 中国版",
+      "type": "app",
+      "credit": true,
+      "offer": "免费账号每日签到 50 积分",
+      "models": {"text": ["内置编程助手"]},
+      "note": "在桌面端签到，积分有效期 31 天，不能转入 API 账户。",
+      "url": "https://docs.trae.cn/ide_plans-and-billing"
+    },
+    {
+      "id": "trae",
+      "name": "TRAE 中国版",
+      "type": "app",
+      "credit": true,
+      "offer": "每月登录 500 积分",
+      "models": {"text": ["内置编程助手"]},
+      "note": "仅在中国版桌面端使用，当月有效。",
+      "url": "https://www.trae.cn/pricing"
+    },
+    {
+      "id": "trae",
+      "name": "TRAE 中国版",
+      "type": "app",
+      "credit": true,
+      "offer": "新账号一次性 1000 积分",
+      "models": {"text": ["内置编程助手"]},
+      "note": "仅限新账号在桌面端使用，有效期 31 天。",
+      "url": "https://docs.trae.cn/ide_plans-and-billing",
+      "checked": "2026-12-14"
+    },
+    {
+      "id": "workbuddy",
+      "name": "WorkBuddy",
+      "type": "app",
+      "offer": "桌面端每日限量免费",
+      "models": {"text": ["Hy4 flash"]},
+      "note": "仅限站内文本任务，超额扣积分。此优惠不含图片、视频和 TokenHub 接口。",
+      "until": "2026-12-31",
+      "url": "https://mp.weixin.qq.com/s/O2Sg_kDe1jaOxuDaA0L5SQ",
+      "checked": "2026-12-03"
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "type": "app",
+      "offer": "客户端内指定版本限免",
+      "models": {
+        "text": [
+          "Hy4 flash Free",
+          "DeepSeek V4.1 Flash Free",
+          "Muse Ember 1.1 Free",
+          "MiMo-V2.6-Flash Free",
+          "Jev 1.13 Free",
+          "Tidepool Alpha Free",
+          "SubQ Savant 1.4 Free",
+          "Flint 1.1 Free",
+          "Iceman Free",
+          "Big Pickle",
+          "Nemotron 3.5 Lightning Free",
+          "Nemotron 3.5 Super VL Free"
+        ]
+      },
+      "note": "免费版本要求使用 OpenCode 客户端。部分请求可能用于模型改进，部分版本仅适用测试。",
+      "url": "https://opencode.ai/docs/console/models/"
+    },
+    {
+      "id": "acemusic",
+      "name": "ACE Music",
+      "type": "app",
+      "offer": "每日可创作 4 首歌",
+      "models": {"audio": ["ACE Music v1", "ACE Music v1.1 Preview"]},
+      "note": "在站内注册使用，共享生成队列。这两款的免费作品无下载和商用权限。",
+      "url": "https://acemusic.ai/zh/pricing/"
+    },
+    {
+      "id": "haimian",
+      "name": "海绵音乐",
+      "type": "app",
+      "credit": true,
+      "offer": "每日登录 100 积分",
+      "models": {"audio": ["歌曲创作", "歌曲改编"]},
+      "note": "登录后自动到账，新用户每日 200 积分，仅限站内音乐创作。",
+      "url": "https://lf3-cdn-tos.draftstatic.com/obj/ies-hotsoon-draft/music/credit_terms.html"
+    },
+    {
+      "id": "codearts",
+      "name": "华为云码道",
+      "type": "app",
+      "credit": true,
+      "offer": "个人体验版每日签到 50 积分",
+      "models": {"text": ["内置编程助手"]},
+      "note": "每天在码道内手动签到。使用自接模型需另行付费。",
+      "until": "2026-12-31",
+      "url": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html"
+    },
+    {
+      "id": "codearts",
+      "name": "华为云码道",
+      "type": "app",
+      "credit": true,
+      "offer": "新用户 300 积分",
+      "models": {"text": ["内置编程助手"]},
+      "note": "仅限新注册码道用户，积分 30 天内有效，不能用于自接模型。",
+      "until": "2026-12-30",
+      "url": "https://support.huaweicloud.com/wtsnew-codeartsagent/index.html"
+    },
+    {
+      "id": "coze",
+      "name": "扣子",
+      "type": "app",
+      "credit": true,
+      "offer": "个人版每日登录 120 积分",
+      "models": {"text": ["智能体和工作流内的指定推理任务"]},
+      "note": "每个账号每日限领一次，只能在产品内抵扣。",
+      "until": "2026-12-15",
+      "url": "https://docs.coze.cn/coze-brand-upgrade-for-personal"
+    },
+    {
+      "id": "meoo",
+      "name": "秒悟",
+      "type": "app",
+      "credit": true,
+      "offer": "免费版每日登录 500 积分",
+      "models": {"text": ["文本生成"], "image": ["图片生成"], "video": ["视频生成"]},
+      "note": "积分仅供秒悟内置模型使用，不能转为外部接口额度。",
+      "url": "https://docs.meoo.com/pricing"
+    },
+    {
+      "id": "meoo",
+      "name": "秒悟",
+      "type": "app",
+      "credit": true,
+      "offer": "新用户首月 5000 积分",
+      "models": {"text": ["文本生成"], "image": ["图片生成"], "video": ["视频生成"]},
+      "note": "新账号首月站内权益，不能通过外部接口使用。",
+      "url": "https://docs.meoo.com/pricing"
+    },
+    {
+      "id": "phanthywork",
+      "name": "PhanthyWork",
+      "type": "app",
+      "credit": true,
+      "offer": "每日签到 300 积分",
+      "models": {"text": ["内置智能体"]},
+      "note": "桌面端联网签到，仅供本产品使用。",
+      "url": "https://code.phanthy.com/work/daily"
+    },
+    {
+      "id": "phanthywork",
+      "name": "PhanthyWork",
+      "type": "app",
+      "credit": true,
+      "offer": "体验版每 30 天 3000 积分",
+      "models": {"text": ["内置智能体"]},
+      "note": "需中国大陆手机号码及符合条件的设备，只能在桌面端使用。",
+      "url": "https://code.phanthy.com/token-plan"
+    },
+    {
+      "id": "xiaohuanxiong",
+      "name": "商汤小浣熊",
+      "type": "app",
+      "credit": true,
+      "offer": "新用户最高 9000 积分",
+      "models": {"text": ["办公任务", "文档处理"]},
+      "note": "注册、首次登录电脑端和移动端各得 3000 积分。仅供小浣熊内置服务使用。",
+      "url": "https://xiaohuanxiong.com/events/tasks"
+    },
+    {
+      "id": "zed",
+      "name": "Zed",
+      "type": "app",
+      "credit": true,
+      "offer": "14 天试用 5 美元",
+      "models": {"text": ["指定托管编程模型"]},
+      "note": "仅在编辑器内使用，与 Delta 共享余额。试用结束自动转回免费版。",
+      "url": "https://zed.dev/docs/account/plans-and-pricing"
+    },
+    {
+      "id": "qwenwork",
+      "name": "千问办公",
+      "type": "app",
+      "credit": true,
+      "offer": "首次激活送 30 天个人基础版",
+      "models": {"text": ["办公助手"]},
+      "note": "非付费用户首次在桌面端完成新手任务后获得，限应用内使用。",
+      "url": "https://docs.qwenwork.cn/activity/desktop-activation-benefit"
+    },
+    {
+      "id": "cloudbase",
+      "name": "微信小程序云开发",
+      "type": "app",
+      "credit": true,
+      "offer": "最高 10 亿 Token 和 10 万张图片",
+      "models": {"text": ["小程序文本生成"], "image": ["小程序图片生成"]},
+      "note": "需实名小程序和云开发环境，限指定调用来源。资源包有效期 6 个月。",
+      "until": "2026-12-31",
+      "url": "https://docs.cloudbase.net/ai/ai-inspire-plan"
+    },
+    {
+      "id": "glm-coding",
+      "name": "智谱 GLM Coding Plan",
+      "type": "app",
+      "credit": true,
+      "offer": "7 天编程体验卡",
+      "models": {"text": ["编程助手"]},
+      "note": "仅限从未订阅的账号领取一次，体验卡不可用于通用 API。",
+      "url": "https://bigmodel.cn/activity/trial-card/PU9MTWG0PM",
+      "checked": "2026-12-05"
+    },
+    {
+      "id": "agenta",
+      "name": "Agenta",
+      "type": "app",
+      "credit": true,
+      "offer": "注册赠 500 积分",
+      "models": {"text": ["智能体对话"]},
+      "note": "无需绑卡。站内模型调用与智能体运行时间共用积分。",
+      "url": "https://www.agenta.ai/pricing"
+    },
+    {
+      "id": "qoder",
+      "name": "Qoder 中国版",
+      "type": "app",
+      "credit": true,
+      "offer": "新用户 300 积分和两周试用",
+      "models": {"text": ["代码补全", "编程问答"]},
+      "note": "限 Qoder 中国版内使用，试用功能随账号权限变化。",
+      "url": "https://docs.qoder.cn/product-overview/billing-description"
+    },
+    {
+      "id": "zcode",
+      "name": "ZCode",
+      "type": "app",
+      "credit": true,
+      "offer": "新用户 5 天，每天 800 万 Token",
+      "models": {"text": ["两款内置编程模型"]},
+      "note": "仅限桌面端，两款模型每日分别有 300 万和 500 万 Token，额度不能互换。",
+      "url": "https://zcode.z.ai/cn/docs/configuration"
+    }
+  ],
+  "additional": [
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "offer": "按官方目录筛选零价版本",
+      "url": "https://openrouter.ai/docs/guides/routing/model-variants/free",
+      "note": "仅保留免费 ID 且各计费项为零的型号。",
+      "credit": false,
+      "type": "api",
+      "models": {"text": ["随公开目录同步"]},
+      "connection": {"provider": "openrouter", "access": "preset"}
+    },
+    {
+      "id": "kilo",
+      "name": "Kilo",
+      "offer": "免 Key 试用",
+      "url": "https://kilo.ai/docs/gateway/models-and-providers",
+      "note": "仅用于非敏感内容，部分请求会被记录或用于训练。",
+      "credit": false,
+      "type": "api",
+      "models": {"text": ["随公开目录同步"]},
+      "connection": {"provider": "kilo", "access": "preset"}
+    },
+    {
+      "id": "nvidia",
+      "name": "NVIDIA Build",
+      "offer": "开发者试用",
+      "url": "https://build.nvidia.com/",
+      "note": "仅限内部测试和评估。可用型号以账号为准。",
+      "credit": true,
+      "type": "api",
+      "models": {"text": ["账号获赠额度内的对话模型"]},
+      "connection": {"provider": "nvidia", "access": "preset"}
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "offer": "Free 计划每月 50 积分",
+      "url": "https://kiro.dev/pricing/",
+      "note": "仅适用于免费计划内的模型，账号权益需在 Kiro 核实。",
+      "credit": true,
+      "type": "api",
+      "models": {"text": ["账号获赠额度内的对话模型"]},
+      "connection": {
+        "access": "plugin",
+        "plugin": "@magpie-community/opencode-kiro-auth",
+        "reason": "需安装供应商插件。只有插件返回免费标记且无计费冲突时才能使用。"
+      }
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "offer": "免费层",
+      "url": "https://console.groq.com/docs/rate-limits",
+      "note": "只填写免费组织内可用的对话模型。",
+      "credit": true,
+      "type": "api",
+      "models": {"text": ["账号获赠额度内的对话模型"]},
+      "connection": {"provider": "groq", "access": "account", "detail": "需指定有免费额度的模型和次数上限。"}
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "offer": "Google AI Studio 免费层",
+      "url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "note": "使用未启用结算的项目。免费层输入输出可能用于改进产品。",
+      "credit": true,
+      "type": "api",
+      "models": {"text": ["账号获赠额度内的对话模型"]},
+      "connection": {"provider": "gemini", "access": "account", "detail": "需指定有免费额度的模型和次数上限。"}
+    },
+    {
+      "id": "ark",
+      "name": "火山方舟",
+      "offer": "新用户试用额度",
+      "url": "https://docs.volcengine.com/docs/ark/free-tokens-only-mode?lang=zh",
+      "note": "使用前请先为所选模型开启安心体验模式。",
+      "credit": true,
+      "type": "api",
+      "models": {"text": ["账号获赠额度内的对话模型"]},
+      "connection": {"provider": "ark", "access": "account", "detail": "需指定有免费额度的模型和次数上限。"}
+    }
+  ],
+  "exclusions": {
+    "siliconflow-free": {"models": ["SenseVoiceSmall", "XingChenGSR-V1.0"], "reason": "语音转写需要文件上传，TF 暂未适配。"},
+    "modelbest": {"models": ["MiniCPM-OCR-1.0"], "reason": "文档解析使用独立接口，不能通过 OCR 评分接口调用。"},
+    "moss": {"models": ["MOSS-VL-Realtime-1.0"], "reason": "实时音视频需要 WebSocket，TF 暂未支持。"},
+    "cloudflare": {"models": ["语音转写", "图片生成", "语音合成", "重排"], "reason": "需要 Workers AI 原生接口，当前只接入兼容的对话和向量接口。"},
+    "unisound": {"models": ["语音转写", "文档识别", "语音合成"], "reason": "语音和文档任务需要独立接口和单独赠额。"},
+    "rime": {"models": ["语音转写", "语音转换"], "reason": "当前只接入文字转语音，其他语音任务需要不同接口。"},
+    "elevenlabs": {"models": ["语音转写", "图片生成", "音效", "音乐"], "reason": "TF 仅适配语音合成，其他功能需要独立接口或在站内使用。"},
+    "siliconflow": {"models": ["图片生成", "视频生成", "语音服务"], "reason": "代金券的媒体计费范围未核实。免费生成图片可用零价渠道的 Kolors。"},
+    "dashscope": {"models": ["训练和部署"], "reason": "TF 只接入推理服务，无法代为训练或部署。"},
+    "tokenhub": {"models": ["指定视频生成任务另有 50 积分"], "reason": "视频生成需要独立的任务接口，不能使用 TokenHub 对话接口。"}
+  }
+}

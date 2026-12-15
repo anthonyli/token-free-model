@@ -1,0 +1,341 @@
+{
+  "freeKeyConsent": {
+    "agnes": "我已核实这把密钥是默认用户的免费试用密钥，未使用付费套餐。",
+    "agnes-cn": "我已核实这把密钥是默认用户的免费试用密钥，未使用付费套餐。",
+    "rime": "我已核实账号为未绑卡的 Free 档，共享赠额足够，用完即停。",
+    "cloudflare": "我已核实此账户使用 Workers Free 套餐，今日免费额度足够，无付费回退，用完即停。",
+    "elevenlabs": "我已核实为 Free 账号，音色可免费使用且额度足够。未开通按量付费或自动充值，无付费余额，用完即停。",
+    "scaledown": "我已核实剩余赠额足够，无付费余额，未开通付费或自动充值，用完即停。",
+    "unisound": "我已领取 U Plan 免费档，使用专属密钥并核对了对应模型的剩余额度，用完即停。"
+  },
+  "cloud": {
+    "openrouter": {"kind": "openrouter", "baseURL": "https://openrouter.ai/api/v1"},
+    "kilo": {"kind": "kilo", "baseURL": "https://ai-gateway.kilo.ai/api/v1"},
+    "nvidia": {
+      "baseURL": "https://integrate.api.nvidia.com/v1",
+      "timeZone": "UTC",
+      "models": [
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "nvidia/nemotron-3.5-bolt-e4b"
+      ]
+    }
+  },
+  "agnes": {
+    "sites": {
+      "agnes": {
+        "name": "Agnes AI 国际站",
+        "baseURL": "https://apihub.agnes-ai.com/v1",
+        "apiKeyEnv": "AGNES_API_KEY",
+        "url": "https://wiki.agnes-ai.com/en/docs/pricing"
+      },
+      "agnes-cn": {
+        "name": "Agnes AI 中国站",
+        "baseURL": "https://api.agnes-ai.cn/v1",
+        "apiKeyEnv": "AGNES_CN_API_KEY",
+        "url": "https://wiki.agnes-ai.cn/zh-Hans/docs/pricing"
+      }
+    },
+    "hint": "限对应站点默认账号的免费试用 Key。Agent Plan 会扣除积分，请勿使用订阅密钥。",
+    "kind": "agnes",
+    "free": true,
+    "discover": true,
+    "maxConcurrency": 2,
+    "models": [
+      {"id": "agnes-3.0-flash", "inputs": ["text", "image", "video"], "outputs": ["text"], "capabilities": {"tools": true}},
+      {"id": "agnes-image-2.5-flash", "inputs": ["text", "image"], "outputs": ["image"]},
+      {"id": "agnes-image-2.1-flash", "inputs": ["text", "image"], "outputs": ["image"]},
+      {"id": "agnes-image-2.0-flash", "inputs": ["text", "image"], "outputs": ["image"]},
+      {"id": "agnes-video-2.5-flash", "inputs": ["text", "image", "audio"], "outputs": ["video"]}
+    ]
+  },
+  "curated": {
+    "rime": {
+      "credit": true,
+      "name": "Rime",
+      "baseURL": "https://coda.api.rime.ai",
+      "keyURL": "https://app.rime.ai/tokens/",
+      "url": "https://www.rime.ai/pricing",
+      "hint": "仅限未绑卡的 Free 账号，每月 50 美元共享额度。需年满 18 岁，仅供商业项目开发评估。默认英文，不支持中文。免费档可能使用输入文本训练模型。",
+      "discover": false,
+      "models": [
+        {"id": "coda", "inputs": ["text"], "outputs": ["audio"], "directOnly": true, "adapter": {"languages": ["en", "es", "fr", "pt", "de", "ja", "ar", "hi", "it", "nl"]}},
+        {"id": "mistv3", "inputs": ["text"], "outputs": ["audio"], "directOnly": true, "adapter": {"baseURL": "https://mist.api.rime.ai", "languages": ["en", "es", "de", "fr"]}}
+      ]
+    },
+    "elevenlabs": {
+      "credit": true,
+      "name": "ElevenLabs",
+      "baseURL": "https://api.elevenlabs.io/v1",
+      "keyURL": "https://elevenlabs.io/app/developers/api-keys",
+      "url": "https://elevenlabs.io/pricing/api",
+      "hint": "仅限未开通 PAYG、无付费余额、无自动充值的 Free 账号，每月 1 万积分。仅限非商用，公开发布需署名。voice 填本账号可用的音色 ID，不支持社区声音库。",
+      "discover": false,
+      "models": [
+        {"id": "eleven_v4", "inputs": ["text"], "outputs": ["audio"], "directOnly": true, "adapter": {"dialogue": true}},
+        {"id": "eleven_v3", "inputs": ["text"], "outputs": ["audio"], "directOnly": true},
+        {"id": "eleven_multilingual_v2", "inputs": ["text"], "outputs": ["audio"], "directOnly": true},
+        {"id": "eleven_flash_v2_5", "inputs": ["text"], "outputs": ["audio"], "directOnly": true},
+        {"id": "eleven_flash_v2", "inputs": ["text"], "outputs": ["audio"], "directOnly": true}
+      ]
+    },
+    "bilibili": {
+      "name": "哔哩哔哩",
+      "baseURL": "https://index-translate.bilibili.com/v1",
+      "url": "https://github.com/bilibili/Index-Translate/blob/main/README_zh.md",
+      "anonymous": true,
+      "discover": false,
+      "hint": "免密公共翻译接口。请指定 bilibili/Index-Translate-35B-A3B，在消息中写明目标语言。请勿提交敏感文本和图片。",
+      "models": [
+        {"id": "Index-Translate-35B-A3B", "inputs": ["text", "image"], "outputs": ["text"], "directOnly": true, "capabilities": {"vision": true, "tools": false, "json": false}}
+      ]
+    },
+    "moss": {
+      "name": "模思 MOSS",
+      "baseURL": "https://api.mosi.cn/v1",
+      "keyURL": "https://platform.moss.cn/app/api-keys/",
+      "url": "https://platform.moss.cn/docs/models/moss-vl-1.0",
+      "hint": "限免期间请指定 moss/moss-vl-1.0。仅支持单轮图文问答，需同时提供文字和 1 至 5 张公网图片链接，不支持流式输出。",
+      "discover": false,
+      "requestsPerMinute": 70,
+      "models": [
+        {"id": "moss-vl-1.0", "inputs": ["text", "image"], "outputs": ["text"], "directOnly": true, "capabilities": {"vision": true, "tools": false, "json": false}}
+      ]
+    },
+    "scaledown": {
+      "credit": true,
+      "name": "ScaleDown",
+      "baseURL": "https://api.scaledown.ai/v1",
+      "keyURL": "https://scaledown.ai/auth",
+      "url": "https://scaledown.ai/pricing/",
+      "hint": "仅使用未开通付费且有剩余赠额的账号。指定型号调用，关闭流式输出。提取需 JSON Schema，分类需 questions，压缩需 system 上下文和 user 问题。",
+      "discover": false,
+      "until": "2026-12-31",
+      "models": [
+        {"id": "summarize", "inputs": ["text"], "outputs": ["text"], "directOnly": true, "expiresAt": "2027-01-01T00:00:00+08:00", "capabilities": {"vision": false, "tools": false, "json": false}},
+        {"id": "extract", "inputs": ["text"], "outputs": ["text"], "directOnly": true, "expiresAt": "2027-01-01T00:00:00+08:00", "capabilities": {"vision": false, "tools": false, "json": true}},
+        {"id": "classify", "inputs": ["text"], "outputs": ["text"], "directOnly": true, "expiresAt": "2027-01-01T00:00:00+08:00", "capabilities": {"vision": false, "tools": false, "json": false}},
+        {"id": "compress", "inputs": ["text"], "outputs": ["text"], "directOnly": true, "expiresAt": "2027-01-01T00:00:00+08:00", "capabilities": {"vision": false, "tools": false, "json": false}}
+      ]
+    },
+    "mimo": {
+      "name": "小米 MiMo",
+      "baseURL": "https://api.xiaomimimo.com/v1",
+      "keyURL": "https://mimo.mi.com/platform/console/api-keys",
+      "url": "https://mimo.mi.com/docs/zh-CN/price/pay-as-you-go",
+      "hint": "仅限 MiMo V2.5 的三款限免语音合成模型，需指定型号。请核实限免仍有效，克隆仅限已获授权的声音。",
+      "discover": true,
+      "requestsPerMinute": 100,
+      "models": [
+        {"id": "mimo-v2.5-tts", "directOnly": true, "inputs": ["text"], "outputs": ["audio"], "adapter": {"mode": "preset"}},
+        {"id": "mimo-v2.5-tts-voicedesign", "directOnly": true, "inputs": ["text"], "outputs": ["audio"], "adapter": {"mode": "design"}},
+        {"id": "mimo-v2.5-tts-voiceclone", "directOnly": true, "inputs": ["text", "audio"], "outputs": ["audio"], "adapter": {"mode": "clone"}}
+      ]
+    },
+    "fortytwo": {
+      "name": "Fortytwo",
+      "baseURL": "https://api.fortytwo.network/v1",
+      "keyURL": "https://platform.fortytwo.network/",
+      "url": "https://docs.fortytwo.network/docs/models",
+      "hint": "只使用带 :free 后缀的版本。每分钟 10 次，每小时 250 次。平台会收集免费请求，请勿发送敏感信息。",
+      "discover": true,
+      "requestsPerMinute": 10,
+      "models": [
+        {"id": "deepseek/deepseek-v4.1-flash-1017:free", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true, "tools": true, "json": true}}
+      ]
+    },
+    "qiniu": {
+      "name": "七牛云",
+      "baseURL": "https://api.qnaigc.com/v1",
+      "keyURL": "https://portal.qiniu.com/ai-inference/api-key",
+      "url": "https://www.qiniu.com/ai/models",
+      "hint": "实名认证后使用七牛云 AI 推理密钥。仅接入 Nemotron 免费版，繁忙时可能限流。",
+      "discover": true,
+      "models": [
+        {"id": "nvidia/nemotron-3-ultra-550b-a55b0-free", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}}
+      ]
+    },
+    "cloudflare": {
+      "credit": true,
+      "name": "Cloudflare Workers AI",
+      "baseURL": "https://api.cloudflare.com/client/v4/accounts/{accountId}/ai/v1",
+      "keyURL": "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+      "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+      "accountLabel": "Cloudflare Account ID",
+      "hint": "仅限 Workers Free 账号。填写账户 ID 和 Workers AI 令牌。每天共享 1 万 Neurons，免费套餐用完即停，付费套餐超额收费。",
+      "discover": false,
+      "models": [
+        {"id": "@cf/qwen/qwen3.8-27b", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}},
+        {"id": "@cf/openai/gpt-oss-120b", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/openai/gpt-oss-20b", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/google/gemma-4-26b-a4b-it", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}},
+        {"id": "@cf/meta/llama-4-scout-17b-16e-instruct", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}},
+        {"id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/meta/llama-3.2-11b-vision-instruct", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}},
+        {"id": "@cf/meta/llama-3.2-3b-instruct", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/meta/llama-3.2-1b-instruct", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/meta/llama-3.1-8b-instruct-fp8", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/zai-org/glm-4.7-flash", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/qwen/qwen3-30b-a3b-fp8", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/qwen/qwen2.5-coder-32b-instruct", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/qwen/qwq-32b", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/mistralai/mistral-small-3.1-24b-instruct", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}},
+        {"id": "@cf/nvidia/nemotron-3-120b-a12b", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/ibm-granite/granite-4.0-h-micro", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/aisingapore/gemma-sea-lion-v4-27b-it", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "@cf/baai/bge-m3", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "@cf/baai/bge-large-en-v1.5", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "@cf/baai/bge-base-en-v1.5", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "@cf/baai/bge-small-en-v1.5", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "@cf/qwen/qwen3-embedding-0.6b", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "@cf/pfnet/plamo-embedding-1b", "inputs": ["text"], "outputs": ["embedding"]}
+      ]
+    },
+    "modelbest": {
+      "name": "面壁智能",
+      "baseURL": "https://api.modelbest.cn/v1",
+      "keyURL": "https://platform.modelbest.cn/console/keys",
+      "url": "https://platform.modelbest.cn/console/docs/models",
+      "hint": "中国站限时免费。两款 MiniCPM-V 可理解图片和视频。OCR-Jev 仅限指定模型，以非流式请求对原图与识别结果评分。",
+      "discover": true,
+      "models": [
+        {"id": "MiniCPM-V-4.7-35B-A3B", "inputs": ["text", "image", "video"], "outputs": ["text"], "capabilities": {"vision": true}},
+        {"id": "MiniCPM-V-4.7-1B", "inputs": ["text", "image", "video"], "outputs": ["text"], "capabilities": {"vision": true}},
+        {"id": "MiniCPM-OCR-Jev", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}, "directOnly": true}
+      ]
+    },
+    "dots": {
+      "name": "小红书 Dots",
+      "baseURL": "https://note3-prev-api.askdiandian.com/v1",
+      "keyURL": "https://dots.ai/platform/apikeys",
+      "url": "https://dots.ai/platform/docs",
+      "hint": "预览体验期暂不收费，支持图片和视频理解。恢复收费前请停用。每把密钥默认每分钟 60 次。",
+      "discover": false,
+      "requestsPerMinute": 60,
+      "models": [
+        {"id": "dots3-note-prev", "inputs": ["text", "image", "video"], "outputs": ["text"], "capabilities": {"vision": true}}
+      ]
+    },
+    "unisound": {
+      "credit": true,
+      "name": "云知声 U Plan",
+      "baseURL": "https://maas-api.unisound.com/v1",
+      "keyURL": "https://maas.unisound.com/admin/subscript",
+      "url": "https://maas.unisound.com/docs/token-plan/overview",
+      "hint": "先领取 Free 档，再填写 U Plan 专属密钥。按量计费密钥会产生费用。通用额度每周 2500 积分，U2-RadiMed 使用单独赠额。",
+      "discover": false,
+      "models": [
+        {"id": "u2-flash", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "u2-med", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}, "directOnly": true},
+        {"id": "u2-radimed", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}, "directOnly": true}
+      ]
+    },
+    "siliconflow-free": {
+      "name": "硅基流动 · 零价模型",
+      "baseURL": "https://api.siliconflow.cn/v1",
+      "keyURL": "https://cloud.siliconflow.cn/account/ak",
+      "url": "https://www.siliconflow.cn/pricing",
+      "hint": "中国站实名认证后使用。翻译、OCR 和短期限免模型需指定调用。Xing4.1-Preview 北京时间 12 月 16 日零点停用，不使用 Pro 型号或代金券。",
+      "discover": true,
+      "models": [
+        {"id": "THUDM/GLM-Z1-9B-0414", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}},
+        {"id": "XingChenAGI/Xing4.1-Preview", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}, "directOnly": true, "expiresAt": "2026-12-16T00:00:00+08:00"},
+        {"id": "tencent/Hunyuan-MT-7B", "inputs": ["text"], "outputs": ["text"], "capabilities": {"vision": false}, "directOnly": true},
+        {"id": "PaddlePaddle/PaddleOCR-VL-1.5", "inputs": ["text", "image"], "outputs": ["text"], "capabilities": {"vision": true}, "directOnly": true},
+        {"id": "Kwai-Kolors/Kolors", "inputs": ["text"], "outputs": ["image"]},
+        {"id": "BAAI/bge-m3", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "BAAI/bge-large-en-v1.5", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "BAAI/bge-large-zh-v1.5", "inputs": ["text"], "outputs": ["embedding"]},
+        {"id": "BAAI/bge-reranker-v2-m3", "inputs": ["text"], "outputs": ["rerank"]}
+      ]
+    }
+  },
+  "accountSources": {
+    "dashscope": {
+      "name": "阿里云百炼",
+      "baseURL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "hint": "使用北京地域通用 Key。只填控制台有剩余额度且已开启「免费额度用完即停」的文本模型。",
+      "url": "https://help.aliyun.com/zh/model-studio/new-free-quota"
+    },
+    "tokenhub": {
+      "name": "腾讯云 TokenHub",
+      "baseURL": "https://api.lkeap.cloud.tencent.com/v3",
+      "hint": "使用预付费通用 Key，仅填写已获赠额度的对话模型。请勿使用 Coding Plan 密钥或打开后付费。",
+      "url": "https://cloud.tencent.com/document/product/1772/128806"
+    },
+    "teleai": {
+      "name": "电信星辰 MaaS",
+      "baseURL": "https://api-maas.teleai.com.cn/v1",
+      "hint": "先在天翼 AI 开放平台核销，核对适用的文本型号、有效期与账号扣费设置。",
+      "url": "https://www.teleai.com.cn/doc/gWIMlX7SG3URnprakWGF/zBu7z5IBYuEJwcDsFB8g"
+    },
+    "antling": {
+      "name": "蚂蚁百灵",
+      "baseURL": "https://api.ant-ling.com/v1",
+      "hint": "仅在当月抵扣券有效、确定可以限制超额消费时使用。普通计费账号可能产生扣费。",
+      "url": "https://developer.ant-ling.com/zh-CN/docs/api-reference/chat/openai"
+    },
+    "ucloud": {
+      "name": "优刻得星图",
+      "baseURL": "https://api.modelverse.cn/v1",
+      "hint": "先核对星力卡剩余额度。只填写抵扣范围内的文本模型，停用余额扣款。",
+      "url": "https://docs.ucloud.cn/modelverse/"
+    },
+    "vlmrun": {
+      "name": "VLM Run",
+      "baseURL": "https://api.vlm.run/v1/openai",
+      "hint": "仅用于 Starter 赠额内的 Orion 对话接口。请关闭自动充值，确认没有付费回退。",
+      "url": "https://www.vlm.run/video-ai"
+    }
+  },
+  "accounts": {
+    "ark": {
+      "baseURL": "https://ark.cn-beijing.volces.com/api/v3",
+      "timeZone": "Asia/Shanghai",
+      "requiresTrial": true
+    },
+    "groq": {"baseURL": "https://api.groq.com/openai/v1", "timeZone": "UTC"},
+    "gemini": {
+      "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "timeZone": "America/Los_Angeles"
+    },
+    "siliconflow": {"baseURL": "https://api.siliconflow.cn/v1", "timeZone": "Asia/Shanghai"},
+    "modelscope": {"baseURL": "https://api-inference.modelscope.cn/v1", "timeZone": "Asia/Shanghai"},
+    "trial": {"baseURL": null, "timeZone": "UTC"}
+  },
+  "localPaths": {
+    "openai": "/models",
+    "ollama": "/api/tags",
+    "ollamaDetails": "/api/show",
+    "lmstudio": "/api/v1/models"
+  },
+  "local": {
+    "ollama": "http://127.0.0.1:11434/v1",
+    "lmstudio": "http://127.0.0.1:1234/v1"
+  },
+  "community": [
+    ["workbuddy", "WORKBUDDY", "@magpie-community/opencode-workbuddy-auth", "WorkBuddyAuthPlugin"],
+    ["workbuddy-ai", "WORKBUDDY_AI", "@magpie-community/opencode-workbuddy-auth", "WorkBuddyAIAuthPlugin"],
+    ["cline", "CLINE", "@magpie-community/opencode-cline-auth", "ClinePlugin"]
+  ],
+  "adapters": {
+    "agnes": {"videoStatusPath": "/agnesapi"},
+    "scaledown": {
+      "classifyPath": "/scaledown",
+      "compressPath": "/compress/raw/",
+      "chatPath": "/chat/completions"
+    },
+    "elevenlabs": {
+      "dialoguePath": "/text-to-dialogue",
+      "speechPath": "/text-to-speech/",
+      "formats": {"wav": "wav_24000", "mp3": "mp3_44100_128"}
+    },
+    "mimo": {
+      "defaultVoice": "mimo_default",
+      "voices": ["mimo_default", "冰糖", "茉莉", "苏打", "白桦", "Mia", "Chloe", "Milo", "Dean"]
+    }
+  }
+}
