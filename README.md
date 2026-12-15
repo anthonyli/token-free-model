@@ -36,7 +36,14 @@ token-free-model（TF）是一个**独立开源的免费 AI 模型聚合与自�
 
 ## 本机直接使用
 
-安装 Node.js 22.15+ 后，在终端执行以下命令。无需安装 npm 依赖。
+需要 Node.js 22.15+。CLI 和 SDK 都包含在 `token-free-model` 包里。全局安装后，`tfm` 和 `token-free-model` 指向同一条命令。
+
+```sh
+npm install -g token-free-model
+tfm start
+```
+
+也可以直接运行源码，无需安装依赖。
 
 ```sh
 git clone https://github.com/anthonyli/token-free-model.git
@@ -44,7 +51,7 @@ cd token-free-model
 npm start
 ```
 
-需要命令行快捷方式时，可在项目根目录执行 `npm link`。此后 `tfm` 和 `token-free-model` 指向同一条命令，例如 `tfm --help` 或 `tfm plugin list`。在同一个工作目录运行时，各入口共用 [`.tfm/` 配置](#统一配置)。
+要让命令行使用本地源码，可在项目根目录执行 `npm link`。在同一个工作目录运行时，各入口共用 [`.tfm/` 配置](#统一配置)。
 
 网关默认监听 `http://127.0.0.1:3426/v1`。新安装只需配置上游来源，不用再创建一把网关密钥。本机应用模型填 `auto`，API Key 可留空，必填时填 `local` 占位。先启用至少一个来源，详见[选择来源](#选择来源)。
 
@@ -174,7 +181,9 @@ TF 会先保存你的选择。若在 CC Switch 取消了导入，可以回到 TF
 
 ## 嵌入 Next.js 应用
 
-PageOn 的接入方式是**直接在现有 Next.js 服务端调用 TF SDK**。无需启动 TF 服务、监听额外端口或配置入站网关 Key。服务端保管上游凭据，负责验证用户和文档权限。多实例部署可复用现有 Supabase 统一扣减产品和上游预算。
+在应用目录执行 `pnpm add token-free-model` 安装 SDK。使用本地构建时，按[本地包安装说明](docs/pageon-next.md#1-把-tf-加入应用)操作。
+
+PageOn 的接入方案是**直接在现有 Next.js 服务端调用 TF SDK**。无需启动 TF 服务、监听额外端口或配置入站网关 Key。服务端保管上游凭据，负责验证用户和文档权限。多实例部署可复用现有 Supabase 统一扣减产品和上游预算。
 
 ```js
 // 仅在 Node.js 服务端模块中初始化一次
@@ -186,13 +195,13 @@ const editor = createPageOnEditor(config, { sharedBudget: createSupabaseBudget(a
 const text = await editor.ask({ clientId, sessionId, history, instruction, signal });
 ```
 
-`config` 使用[产品配置模板](examples/products.config.json)，`admin` 使用已有的服务端 Supabase 客户端。模板的虚构来源默认不能推理。安装本地包、配置真实权益和数据库的流程见 [PageOn 单应用接入](docs/pageon-next.md)。其他 Node.js 应用也可以直接使用 [createGateway](#不开桌面窗口)。
+`config` 使用[产品配置模板](examples/products.config.json)，`admin` 使用已有的服务端 Supabase 客户端。模板的虚构来源默认不能推理。安装 SDK、配置真实权益和数据库的流程见 [PageOn 单应用接入](docs/pageon-next.md)。其他 Node.js 应用也可以直接使用 [createGateway](#不开桌面窗口)。
 
 ## 直接部署到服务器
 
 ### 独立 Node.js 服务
 
-在源码根目录用 Node.js 22.15+ 执行以下命令。安装本地 npm 包或运行过 `npm link` 后，可把 `node bin/server.js` 换成 `tfm`。
+在源码根目录用 Node.js 22.15+ 执行以下命令。全局安装 CLI 或运行过 `npm link` 后，可把 `node bin/server.js` 换成 `tfm`。
 
 ```sh
 node bin/server.js init      # 首次生成 .tfm/.env 和独立网关密钥，不覆盖已有文件

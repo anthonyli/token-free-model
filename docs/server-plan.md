@@ -85,9 +85,9 @@ HTTP 服务使用同一份配置，将 `server.products` 的名称作为环境�
 - 返回 429 时区分 `product_busy`、`product_quota_exhausted` 和 `quota_exhausted`。缺少合格自动候选会返回 `no_available_model`。无法确认共享额度返回 503 `product_usage_unavailable`。宿主应保留用户原稿，避免自动重复提交。
 - [多实例 SDK](pageon-next.md#3-复用已有数据库) 从共享库扣预算。详细统计只反映当前实例，共享余额需在共享库核对。各实例只保留自己的会话偏好，调用方每轮都要传历史。
 
-## 从源码启动，或安装本地 npm 包
+## 安装 CLI 或从源码启动
 
-在源码根目录使用 Node.js 22.15+。直接用 `node bin/server.js` 代替下文的 `tfm` 即可运行。要在另一台主机安装，可先在仓库执行 `npm pack`，复制生成的包，在目标主机执行 `npm install -g ./token-free-model-0.0.1.tgz`。主包仍是私有配置，未向 npm 公共仓库发布。
+需要 Node.js 22.15+。使用 npm 上的版本时，执行 `npm install -g token-free-model`。要安装本地构建，可先在仓库执行 `npm pack`，复制生成的包，在目标主机执行 `npm install -g ./token-free-model-0.0.1.tgz`。也可以在源码根目录用 `node bin/server.js` 代替下文的 `tfm`。
 
 在一个固定的服务目录执行下列命令。
 

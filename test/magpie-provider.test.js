@@ -9,7 +9,8 @@ import { bodyOf, provider, reply, streamReply, upstream } from './helpers.js';
 test('项目、命令行和 Magpie 供应商共用名称，短命令 tfm 可用', async () => {
   const gateway = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(gateway.name, 'token-free-model');
-  assert.equal(gateway.bin.tfm, './bin/server.js');
+  assert.ok(!gateway.private, '主包应允许发布到 npm');
+  assert.equal(gateway.bin.tfm, 'bin/server.js');
   assert.equal(gateway.bin[gateway.name], gateway.bin.tfm);
   const manifest = new URL('../plugins/token-free-model-plugin/package.json', import.meta.url);
   const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
