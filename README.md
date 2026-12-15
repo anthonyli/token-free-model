@@ -8,28 +8,31 @@
 
 token-free-model（TF）是一个**独立开源的免费 AI 模型聚合与自动调度网关**。把本地模型和你有权使用的云端免费额度接到同一个 API，在应用里把模型名填成 `auto`。当前账号额度耗尽时，TF 会在重试上限内尝试其他已启用、能处理这次任务的来源。没有可用来源时返回错误。
 
-[本机运行](#本机直接使用) · [Mac 桌面端](#在-mac-上运行) · [服务器部署](#直接部署到服务器) · [能力清单与开发计划](docs/roadmap.md) · [隐私政策](PRIVACY.md)
+[本机运行](#本机直接使用) · [Mac 桌面端](#在-mac-上运行) · [Next.js 内嵌](#嵌入-nextjs-应用) · [服务器部署](#直接部署到服务器) · [能力清单与开发计划](docs/roadmap.md) · [隐私政策](PRIVACY.md)
 
 ## 怎样用 TF
 
 | 使用场景 | 从这里开始 |
 | --- | --- |
 | 个人使用 | 在桌面端[添加免费渠道](#在桌面端添加免费渠道)，查看[模型目录](#模型目录)，把网关地址填进支持 OpenAI 接口的应用。 |
-| 应用接入 | [独立运行 TF Server](docs/server-plan.md)，由产品后端保管网关 Key。也可以在 Node.js 项目中使用 SDK。 |
+| Next.js 或 Node.js 应用 | [在现有后端引入 TF SDK](docs/pageon-next.md)，随应用构建和部署。 |
+| 多个应用共用 API | [独立运行 TF Server](docs/server-plan.md)，按产品 Key 分配模型、预算和并发。 |
 | 已有 Magpie 插件 | TF 可以[独立安装和运行部分供应商插件](docs/plugins.md)，无需启动 Magpie。也可以[让 Magpie 调用 TF](#添加到-magpie)。 |
 | 使用 CC Switch | [给每个应用添加一次 TF](#接入-cc-switch)，以后在 TF 里切换分组或模型。 |
 
 比如，生成大纲时账号 A 在回答前提示额度用完，TF 切到账号 B 完成回答。接着改写其中一段时，应用带上相同的会话 ID 和对话历史，TF 就会优先用 B。A 的额度恢复后，新对话可以再次使用 A。详见[自动切换和预算](#自动切换和预算)。
 
-**免费范围**　TF 不提供账号或额度。部分[来源](#选择来源)有明确的零价格标记，另一些依赖账号赠额或限时试用。手动启用的试用名单可以包含标价模型。TF 的本地次数预算无法阻止平台扣费。要求零支出时，请只接入超额即停的账号，并在平台侧关闭付费或设置零消费硬上限。
+**免费范围**　TF 默认每 10 分钟同步官方价格，发现收费、信息矛盾、核价失败或结果过期时停用，在「模型目录」显示原因。依赖账号赠额的渠道还要核实免费套餐。切换来源仅限符合免费条件的模型，禁止付费回退。详见[官方价格同步与配置](docs/pricing.md)。
 
-**数据去向**　自动切换可能把同一请求发给多个服务商。要固定模型，填 `服务商/模型ID`。要限制在本机，填 `auto-local` 并检查本地推理服务是否向外转发。自定义分组允许组外模型接手，详见[路由分组](#路由分组)。
+**数据去向**　自动切换可能把同一请求发给多个服务商。要固定模型，填 `服务商/模型ID`。要限制在本机，填 `auto-local` 并检查本地推理服务是否向外转发。自定义分组允许组外模型接手。产品可用[完整模型名单](docs/server-plan.md#分组和产品-key)限定每次推理的实际去向。
 
 ## 开发进度
 
-桌面端、独立服务、CLI 和 SDK 已共用同一套模型发现、额度计数和切换逻辑。服务端已支持多把产品 Key，能隔离会话并限制可选分组。目前各产品仍共用来源预算和并发，分组授权也无法严格限定实际接收请求的服务商。
+桌面、CLI、SDK 和独立服务共用模型发现和自动切换逻辑。产品模式已支持**免费权益检查、模型名单、独立预算和并发、用量统计**。例如 A 切到 B 成功，产品记 1 次请求，上游记 2 次尝试。HTTP 后端可用自己的 Key 查询 `GET /v1/usage`。
 
-下一步先核实账号的免费权益，再按产品限制可用来源、预算和并发。**PageOn 是首个计划接入验证的应用**，使用与其他应用相同的 API。详见[能力清单、优先级和验收条件](docs/roadmap.md)。
+**PageOn 已通过 Next.js 内嵌构建和本地页面转换测试。** 真实编辑路由、账号授权和账单仍待验收。后续优先补平台余额、到期调度和切换原因。详见[能力清单、优先级和验证记录](docs/roadmap.md)。
+
+**多 Key 升级提示**　已有 `server.apiKeyEnvs` 或分组授权的配置需先[补齐产品名单和权益记录](docs/server-plan.md#独立产品-key)。缺少产品配置时拒绝启动，缺少核验记录的模型无法接收产品请求。个人单 Key 用法不变。
 
 ## 本机直接使用
 
@@ -57,6 +60,7 @@ npm start
 | --- | --- |
 | `.tfm/.env` | 网关访问密钥、环境参数和手动填写的渠道 |
 | `.tfm/providers.local.json` | 通过「免费渠道」保存的密钥、模型 ID 和每日上限 |
+| `.tfm/free-keys.local.json` | 绑定当前渠道、密钥和适用账号的免费确认记录 |
 | `.tfm/kilo.local.json` | Kilo 的启用或停用状态 |
 | `.tfm/groups.local.json` | 通过「路由分组」保存的模型顺序 |
 | `.tfm/quotas.sqlite` | 各进程共享的本地用量记录 |
@@ -125,7 +129,9 @@ TF 会先保存你的选择。若在 CC Switch 取消了导入，可以回到 TF
 
 ## 模型目录
 
-桌面只展示通过免费筛选的模型，包含已接入的本地模型、已配置免费额度的模型和待接入的免费候选。按**输出**筛选文本、图片、视频、音频、向量、重排和未分类。输入能力另行显示，例如「可识图」。根据服务商的输入输出字段、任务类型和明确的模型标识分类，信息不足时保留未分类。不同来源可能提供相同模型，计数按来源分别统计。
+桌面「模型目录」默认展示免费和限免型号、已接入的本地模型。账号赠额与试用有单独的列表。按**输出**筛选文本、图片、视频、音频、向量、重排和未分类。输入能力另行显示，例如「可识图」。根据服务商的输入输出字段、任务类型和明确的模型标识分类，信息不足时保留未分类。不同来源可能提供相同模型，计数按来源分别统计。
+
+有本机实测记录时，可按结果筛选已启用模型，查看测试时间、响应耗时和原因。记录保存在 `.tfm/model-checks.local.json`，按渠道、型号和输出类型匹配。打开或同步目录只会读取已有记录，不会发起模型测试或改变路由。历史记录仅反映测试时的账号和网络状态。
 
 可以按厂商、名称或 ID 搜索。点「详情」查看开发方、发布方、接入渠道、上下文窗口、最大输出、工具调用、推理、量化方式和许可证等。字段取自渠道的目录，按模型 ID 推断的厂商会标注来源。没有通过免费筛选的条目不会出现在桌面目录中。未启用的免费候选不参与切换。命令行保留完整目录用于诊断。`tfm catalog` 和 `tfm models` 的 `modelTypes`、`modelDetails` 提供类型和详情。
 
@@ -149,7 +155,7 @@ TF 会先保存你的选择。若在 CC Switch 取消了导入，可以回到 TF
 
 **内置用途分组只找同用途模型。** 例如「编程开发」没有可用模型时，刷新目录后仍只找编程模型。「仅限本地」只查本机。复制到「我的分组」后，副本也可能转到云端。要求只用本机时，请直接用 `auto-local`。
 
-自定义分组保存后立即生效。同一工作目录下的各入口共用 `.tfm/groups.local.json`。由完整 JSON 配置接管时，分组跟随该文件，在桌面只读。服务端可[给产品 Key 设置一个或多个组](docs/server-plan.md#分组和产品-key)。
+自定义分组保存后立即生效。同一工作目录下的各入口共用 `.tfm/groups.local.json`。由完整 JSON 配置接管时，分组跟随该文件，在桌面只读。服务端可[给产品 Key 设置一个或多个组](docs/server-plan.md#分组和产品-key)。分组决定从哪里开始找，产品的 `models` 决定哪些模型可接收请求。
 
 `GET /v1/models` 默认列出聊天路由。其他任务可加查询参数，例如 `GET /v1/models?type=image`。下面这些接口接收 JSON，`model` 支持组名、`auto` 和获准直调的完整模型 ID。
 
@@ -166,6 +172,22 @@ TF 会先保存你的选择。若在 CC Switch 取消了导入，可以回到 TF
 
 视频创建返回任务号时，用同一把网关 Key 请求 `GET /v1/videos/{id}` 查看状态，完成后按需请求 `GET /v1/videos/{id}/content`。查询只发回原渠道。原渠道被移除或更换密钥、网关重启、任务超过 24 小时或被容量上限淘汰后，原任务号失效。下载受 `maxResponseBytes` 限制，默认 8 MiB。
 
+## 嵌入 Next.js 应用
+
+PageOn 的接入方式是**直接在现有 Next.js 服务端调用 TF SDK**。无需启动 TF 服务、监听额外端口或配置入站网关 Key。服务端保管上游凭据，负责验证用户和文档权限。多实例部署可复用现有 Supabase 统一扣减产品和上游预算。
+
+```js
+// 仅在 Node.js 服务端模块中初始化一次
+import { createPageOnEditor } from 'token-free-model/examples/pageon-next';
+import { createSupabaseBudget } from 'token-free-model/examples/supabase-budget';
+
+const editor = createPageOnEditor(config, { sharedBudget: createSupabaseBudget(admin) });
+// 在已验证身份的请求中传入当前任务的历史，首次用 []
+const text = await editor.ask({ clientId, sessionId, history, instruction, signal });
+```
+
+`config` 使用[产品配置模板](examples/products.config.json)，`admin` 使用已有的服务端 Supabase 客户端。模板的虚构来源默认不能推理。安装本地包、配置真实权益和数据库的流程见 [PageOn 单应用接入](docs/pageon-next.md)。其他 Node.js 应用也可以直接使用 [createGateway](#不开桌面窗口)。
+
 ## 直接部署到服务器
 
 ### 独立 Node.js 服务
@@ -179,7 +201,7 @@ node bin/server.js models
 node bin/server.js start     # 前台常驻，另一个终端在同目录运行 tfm status
 ```
 
-产品后端使用 `http://127.0.0.1:3426/v1`、`.tfm/.env` 里的 `GATEWAY_API_KEY` 和模型 `auto`。多轮对话在每次请求上带相同的 `X-TFM-Session-Id`，下一段对话换一个随机 ID。共享部署关闭免密，详见[多产品 Key 和程序化启动](docs/server-plan.md)、[会话路由](docs/routing-plan.md)和 [Magpie 兼容范围](docs/magpie-compatibility.md)。
+独立服务地址默认为 `http://127.0.0.1:3426/v1`，模型填 `auto`。个人用 `GATEWAY_API_KEY`，产品后端用 `server.products` 中对应的密钥。多轮对话在每次请求上带相同的 `X-TFM-Session-Id`，下一段对话换一个随机 ID。共享部署关闭免密，详见[多产品 Key 和程序化启动](docs/server-plan.md)、[会话路由](docs/routing-plan.md)和 [Magpie 兼容范围](docs/magpie-compatibility.md)。
 
 ### 已有 Docker Compose 脚本
 
@@ -189,15 +211,15 @@ node bin/server.js start     # 前台常驻，另一个终端在同目录运行 
 sh deploy/up.sh
 ```
 
-首次启动会生成网关密钥。把已获授权的来源填入 `.env` 后再次运行同一命令。同机产品后端使用 `http://127.0.0.1:3426/v1`、`.env` 中的 `GATEWAY_API_KEY` 和模型名 `auto`。不要把网关密钥放在网页前端或分发给终端用户。
+首次启动会生成网关密钥。把已获授权的来源填入 `.env` 后再次运行同一命令。同机调用使用 `http://127.0.0.1:3426/v1`、对应的网关密钥和模型名 `auto`。不要把网关密钥放在网页前端或分发给终端用户。
 
-空白安装默认不向云端发送请求。只想用非敏感数据试通时，可显式运行 `KILO_FREE=1 sh deploy/up.sh`，实际可用性取决于平台。部署脚本会检查网关鉴权并报告模型数量。详见[服务器安装与维护](deploy/README.md)。
+空白安装默认不向云端发送请求。只想用非敏感数据试通时，可显式运行 `KILO_FREE=1 sh deploy/up.sh`，实际可用性取决于平台。部署脚本检查网关鉴权，产品模式使用配置中的第一把产品 Key 检查目录。详见[服务器安装与维护](deploy/README.md)。
 
 ## 发现和管理插件
 
 打开「插件 → 发现」，按来源和类型筛选 Magpie 社区、第三方 npm 和 GitHub 插件。点 **免费或试用** 后输入 `kiro`，或直接搜 `free kiro`，都能找到资料里提到免费或试用的 Kiro 插件。关键词只在本机匹配，实际权益和费用请在服务商处确认。
 
-「插件管理」列出已安装的插件、常用插件和卸载后保留的渠道配置。也可点「添加插件」填写 `npm 包名@版本` 或 `github:作者/仓库`。安装前请核对来源、精确版本或完整提交。
+「插件管理」列出已安装的插件和卸载后保留的渠道配置。可在「发现」浏览插件，也可点「添加插件」填写 `npm 包名@版本` 或 `github:作者/仓库`。安装前请核对来源、精确版本或完整提交。
 
 **供应商、Agent、页面、工具和中间件都可安装。** TF 当前只能运行兼容的 [OpenCode 供应商插件](https://usemagpie.ai/docs/plugins)，无需安装 Magpie。安装可信的供应商插件后，在「插件管理」检查供应商入口并授权。启用后可在「模型目录」查看符合免费条件的模型，按需加入「路由分组」。
 
@@ -229,17 +251,21 @@ node bin/server.js plugin sources
 
 ### 在桌面端添加免费渠道
 
+「免费渠道」可按平台、输出类型、免费条件和接入方式筛选。选择「可直接配置」查看 TF 能接入的渠道。需要插件、仅限原产品使用、暂缺接口的活动会标明原因。活动清单随版本更新，也可用 `tfm offers` 离线查看。各平台的适用模型、限制和配置见[免费渠道指南](docs/free-directory.md)。
+
 1. 在「免费渠道」找到 OpenRouter，点「申请 Key」前往[官方密钥页](https://openrouter.ai/settings/keys)。已有密钥可跳过这一步。
 2. 回到同一行，点「填入 Key」，粘贴密钥并选择「保存并启用」。网关只同步这个渠道，筛选标为免费且价格为零的模型。点模型数量可以查看清单。
 3. 在「应用接入」复制接口地址，应用里的模型名填 `auto`。再接入其他渠道后，遇到额度不足会尝试下一个可用来源。
 
 Kilo 免 Key，部分模型可能记录输入输出，请只用非敏感内容测试。点击「启用」或「停用」后，当前网关立即生效，重启后沿用上次选择。若在环境中设置了 `KILO_FREE=1` 或 `KILO_FREE=0`，请在原处修改并重启。
 
-NVIDIA Build 仅供内部测试评估，Agnes 的可用模型和免费权益取决于账号。Gemini、Groq、硅基流动、魔搭和火山方舟还需填写平台模型 ID 和每日请求上限。请先核实模型价格及账号权益，网关限制请求次数，无法保证平台不收费。
+**确认免费套餐**　使用 Cloudflare、ElevenLabs、Rime、ScaleDown 或云知声 U Plan 前，请在对应平台核实免费权益、剩余额度和用完即停设置。回到「免费渠道」确认当前密钥的免费套餐，再同步核价。换密钥或切换 Cloudflare 账号后需要重新确认。TF 只能查询部分平台的用量，详见[各渠道的额度检查](docs/pricing.md#确认免费套餐)。
+
+NVIDIA Build 仅供内部测试评估。Agnes 可选择中国站或国际站，分别填写默认账号的试用 Key。硅基流动零价型号与账号代金券分开配置。需要手填模型的赠额渠道还需设置每日请求上限。
 
 「已启用」表示已加入路由，保存时不会发起测试对话。密钥保存在工作目录下的 `.tfm/providers.local.json`，详见[隐私政策](PRIVACY.md)。要查看、更换或移除桌面保存的密钥，点渠道右侧的「管理」。点击眼睛可查看该渠道的 Key，再次点击或切换窗口会隐藏，留空保存沿用原值。来自 `.tfm/.env`、启动环境变量或自定义配置文件的渠道会标明来源。点击来源可查看对应的配置项，密钥仍在原处管理，修改后重启 TF。在桌面保存或移除某一渠道时，其他渠道、当前端口和在途请求保持不变。配置未变时跳过同步。已单独启动的服务在重启时读取最新配置。
 
-桌面端仅监听回环地址。点击「同步模型」会更新全部模型列表，默认每 10 分钟同步一次。某个渠道显示「同步失败」或「未连接」时，可以直接点这一行的「重试」，只同步该渠道，无需重新填写 Key。退出应用会关闭它启动的网关。
+桌面端仅监听回环地址。点击「同步模型」会更新模型列表并核价。默认每 10 分钟同步一次，价格结果最长有效 15 分钟。某个渠道显示「同步失败」或「未连接」时，可以直接点这一行的「重试」，只同步该渠道，无需重新填写 Key。退出应用会关闭它启动的网关。
 
 **旧版升级**　先退出旧网关。若新目录尚不存在，桌面端沿用原来的 `TFM` 或 `Open Free LLM` 配置目录，网关沿用 `.open-free-llm` 数据目录，不复制密钥。原 `TFM_HOME` 和 `OPEN_FREE_LLM_HOME` 也可继续使用，`TOKEN_FREE_MODEL_HOME` 优先。在 Magpie 中添加新版插件后，请将原来使用 `tfm/auto` 的路由改为 `token-free-model/auto`。Docker 用户请先查看[升级说明](deploy/README.md)。
 
@@ -252,17 +278,19 @@ NVIDIA Build 仅供内部测试评估，Agnes 的可用模型和免费权益取�
 | [Ollama](https://docs.ollama.com/api/openai-compatibility) | `OLLAMA_BASE_URL`，CLI 和独立服务默认探测本机 11434 端口 | 读取 tags 和 show，只选支持生成且无云端标记的模型 |
 | [LM Studio](https://lmstudio.ai/docs/developer/rest/list) | `LMSTUDIO_BASE_URL`，CLI 和独立服务默认探测本机 1234 端口 | 读取原生目录中类型为 llm 的条目 |
 | 其他本地推理服务 | 配置 LOCAL_BASE_URL，例如 http://127.0.0.1:8000/v1 | 需兼容 /models 和 /chat/completions，可配 LOCAL_API_KEY |
-| [Agnes](https://agnes-ai.com/) | AGNES_API_KEY | 目录未标价，使用项目原有四个模型名单与在线目录的交集。请自行确认账号权益 |
+| [Agnes 国际站](https://wiki.agnes-ai.com/en/docs/pricing)、[中国站](https://wiki.agnes-ai.cn/zh-Hans/docs/pricing) | AGNES_API_KEY、AGNES_CN_API_KEY，分别配置 | 核对官网试用价及模型目录。若接口不返回分组，核实后[确认免费密钥](docs/pricing.md#agnes-免费密钥)。仅限 5 款 Flash |
+| [免费套餐或赠额](docs/pricing.md#确认免费套餐) | 例如 `RIME_API_KEY` 和 `RIME_TRIAL=1`，核实后执行 `tfm free-key rime confirm` | 适用于 `rime`、`elevenlabs`、`scaledown`、`unisound`、`cloudflare`。将 `confirm` 改成 `revoke` 可撤销 |
+| [其他内置渠道](docs/free-directory.md) | 例如 `MIMO_API_KEY` 和 `MIMO_TRIAL=1`，B 站翻译只需 `BILIBILI_FREE=1` | 仅开放核对过的型号。标注「仅指定调用」的型号不会进入自动路由或分组 |
 | [OpenRouter](https://openrouter.ai/docs/guides/routing/model-variants/free) | OPENROUTER_API_KEY | 只接受价格全零的 :free 变体和 openrouter/free |
 | [Kilo](https://kilo.ai/docs/gateway/models-and-providers) | 桌面点击「启用」，或设置 `KILO_FREE=1` | 匿名调用，只接受明确的免费标志、免费 ID 和全零价格。部分模型会记录请求或用于训练，限非敏感测试 |
-| [NVIDIA Build](https://build.nvidia.com/explore/discover?modal=api-key) | NVIDIA_API_KEY 与 NVIDIA_TRIAL=1 | 只为测试环境开启。内置五个 Nemotron 试用模型，可通过 NVIDIA_MODELS 指定经核实的模型。每次与官方目录取交集 |
+| [NVIDIA Build](https://build.nvidia.com/explore/discover?modal=api-key) | NVIDIA_API_KEY 与 NVIDIA_TRIAL=1 | 只为测试环境开启。内置五个 Nemotron 试用模型，可通过 NVIDIA_MODELS 指定经核实的模型。要求官方返回免费证据，只有型号时停用 |
 | [豆包模型 · 火山方舟](https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk?lang=zh) | ARK_TRIAL=1、ARK_API_KEY、ARK_MODELS 和 ARK_DAILY 等请求预算 | 先在平台确认所选模型已启用[安心体验模式](https://docs.volcengine.com/docs/ark/free-tokens-only-mode?lang=zh)。开关只启用网关来源，无法改变平台计费。收到 429 SetLimitExceeded 时切换到下一组 |
-| [Groq](https://console.groq.com/docs/rate-limits)、[Gemini](https://ai.google.dev/gemini-api/docs/pricing)、[硅基流动](https://docs.siliconflow.cn/)、[魔搭](https://modelscope.cn/) | 参考 .env.example，分别填入 API_KEY、MODELS 和请求预算 | 由账号决定权益，按手工名单调用，不会自动启用平台的全部模型 |
+| [Groq](https://console.groq.com/docs/rate-limits)、[Gemini](https://ai.google.dev/gemini-api/docs/pricing)、[硅基流动](https://docs.siliconflow.cn/)、[魔搭](https://modelscope.cn/) | 参考 .env.example，分别填入 API_KEY、MODELS 和请求预算 | 手工名单仅限定范围，仍需通过官方价格核验 |
 | 自定义试用 | TRIAL_BASE_URL、TRIAL_API_KEY、TRIAL_MODELS 和至少一项预算 | 使用 OpenAI 兼容 Chat Completions 地址 |
 
 桌面端没有单独的本地推理服务入口，也不会自动探测本机端口。已有的 `OLLAMA_BASE_URL`、`LMSTUDIO_BASE_URL`、`LOCAL_BASE_URL` 和 JSON 来源配置仍生效。CLI 和独立服务可将对应地址设为 `off` 关闭默认探测。
 
-桌面端默认查询 OpenRouter、Kilo 和 NVIDIA 的公开目录。未启用的来源仅供查看，不能被应用指定或自动调用。设置 `PUBLIC_CATALOG=0` 可关闭未配置来源的模型目录查询。只使用本地模型时还需停用 Kilo、其他云端渠道和联网插件。
+桌面端默认查询 OpenRouter、Kilo 和 NVIDIA 的公开目录及[八个渠道的官网价格页](docs/pricing.md#官网核价)。未启用的来源仅供查看，不能被应用指定或自动调用。设置 `PUBLIC_CATALOG=0` 可关闭未配置来源的模型目录查询。只使用本地模型时还需停用 Kilo、其他云端渠道和联网插件。
 
 **隐私和使用范围**　`auto` 可能将同一请求发给多个已启用的服务商。只在可信的本地服务上使用 `auto-local`，核查本地代理，关闭 [Ollama 云功能](https://docs.ollama.com/cloud) 和 [LM Link](https://lmstudio.ai/docs/developer/core/lmlink) 等远程转发。网关无法从回环地址证明模型一定在本地运行。
 
@@ -272,11 +300,11 @@ NVIDIA Build 仅供内部测试评估，Agnes 的可用模型和免费权益取�
 
 - **会话保持**　HTTP 使用 `X-TFM-Session-Id`，SDK 使用第二参数 `{ sessionId, clientId }`。调用方仍需传历史。默认优先沿用该会话上次成功的模型和账号，切换到 B 后不会因 A 恢复立即回切。各网关 Key 独立，绑定在内存中空闲 60 分钟后失效。省略标识时按原顺序选路。
 - **重发上限**　带会话的请求默认最多发往上游两次，含额度拒绝。绑定来源短暂繁忙或明确短时限流时，最多等 1.2 秒。配置 `TFM_MAX_TOTAL_ATTEMPTS` 可为所有请求设置上限。响应头 `X-Gateway-Attempts` 给出网关尝试次数。详见[配置与行为](docs/routing-plan.md)。
-- 默认依次尝试本机、Agnes、OpenRouter、Kilo、已开启的社区聊天插件、已配预算的其他来源和 NVIDIA。指定 `服务商/模型ID` 时固定使用该模型。`auto-local` 不会切到网关的云端来源。
+- 默认依次尝试本机、Agnes、OpenRouter、其他内置免费渠道、Kilo、已开启的社区聊天插件、已配预算的其他来源和 NVIDIA。仅指定调用的型号不参与切换。指定 `服务商/模型ID` 时固定使用该模型。`auto-local` 不会切到网关的云端来源。
 - 额度用尽或限流时按 `quotaGroup` 冷却，优先参考 `Retry-After`。连续收到没有重置时间的额度耗尽错误会延长冷却。普通失败另受 `maxAttempts` 限制。总超时或发送上限先到即停。流式输出开始后若中断，仅让下一请求换源，已发出的内容保持原样。
 - 同账号下的多个来源在 JSON 配置中设为同一 `quotaGroup`，共用次数和冷却。每次实际尝试发往上游前预扣一次，失败也计入，查目录不扣。每日及每月按设置时区的日历边界恢复。不同平台的准确周期以账号设置为准。
-- 预算变量后缀支持 `_DAILY`、`_MONTHLY`、`_TOTAL`、`_EXPIRES_AT` 和 `_TIME_ZONE`。例如 `GROQ_DAILY=30` 表示本地每天至多向该账号发起 30 次尝试。额度用完、过期或计数存储异常都会跳过。命令行、桌面和无参数 SDK 默认共用工作目录中的 `.tfm/quotas.sqlite`。向 `createGateway(config)` 传入配置对象时，需设置 `quotaFile` 才能跨进程保留。
-- **本地计数不等于平台余额。** 无法覆盖站外调用、按 token 或金额计费、平台调整价格，或者超额自动付费。请选择没有自动扣费的账号，或在平台设置消费上限。未标价的名单和试用权益由使用者确认，网关无法承诺零扣费。
+- 预算变量后缀支持 `_DAILY`、`_MONTHLY`、`_TOTAL`、`_EXPIRES_AT` 和 `_TIME_ZONE`。例如 `GROQ_DAILY=30` 表示本地每天至多向该账号发起 30 次尝试。额度用完、过期或计数存储异常都会跳过。命令行、桌面和无参数 SDK 默认共用工作目录中的 `.tfm/quotas.sqlite`。向 `createGateway(config)` 传入配置对象时，默认在内存计数。单机可设置 `quotaFile`，多实例可传入 [sharedBudget](docs/pageon-next.md#3-复用已有数据库)。
+- **本地计数不等于平台余额。** 无法覆盖站外调用、按 token 或金额计费、平台调整价格，或者超额自动付费。请选择没有自动扣费的账号，或在平台设置消费上限。同步间隔内可能出现临时调价，网关无法承诺零扣费。
 
 ## 不开桌面窗口
 
@@ -284,7 +312,7 @@ NVIDIA Build 仅供内部测试评估，Agnes 的可用模型和免费权益取�
 
 ```sh
 npm run catalog      # 查看公开候选和已配置来源
-npm run models       # 查看网关当前会暴露的模型和额度
+npm run models       # 查看宿主的模型和额度，产品可见范围以对应 Key 查询为准
 npm start            # 或 bun --no-env-file bin/server.js
 ```
 
@@ -328,7 +356,7 @@ node desktop/test-ui.mjs
 npm run desktop:build
 ```
 
-测试使用模拟上游。`npm run smoke` 会向真实 Agnes 账号发起推理请求，请确认额度后使用。
+测试使用模拟上游。[PageOn 转换与 SQL 测试](docs/pageon-next.md#本地复查)可按需启用。`npm run smoke` 会向真实 Agnes 账号发起推理请求，请确认额度后使用。
 
 ## 关于 Token 自由
 

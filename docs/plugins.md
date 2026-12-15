@@ -10,7 +10,7 @@ TF 不依赖 Magpie 软件，也不读取其账号和已装插件。「添加到
 
 1. 打开「插件 → 发现」。可按来源（Magpie 社区、第三方 npm、GitHub）和类型筛选。点 **免费或试用** 后输入 `kiro`，或直接搜 `免费 kiro`。名称、简介、作者和标签都能搜索，忽略大小写，空格分开的词需全部命中。点击插件名可展开完整说明、包名和原始关键词。品牌图标表示插件面向的服务，不能证明发布者身份。功能标签根据目录说明提取，安装前请核对来源和实际支持的功能。
 2. 选择可信插件，核对 npm 版本或 GitHub 仓库和提交后确认安装。也可点「添加插件」输入 `包名@版本` 或 `github:作者/仓库`。
-3. 「插件管理」列出已安装的插件、常用插件和卸载后保留的配置。WorkBuddy 和 WorkBuddy AI 共用一个包，分别授权。其他可信供应商插件可点「查看供应商」加载并检查入口，这一步会运行插件代码。
+3. 「插件管理」列出已安装的插件和卸载后保留的配置。WorkBuddy 和 WorkBuddy AI 共用一个包，分别授权。其他可信供应商插件可点「查看供应商」加载并检查入口，这一步会运行插件代码。
 4. 选择「接入」，按插件提供的方式授权。支持本机登录的插件可直接使用已登录的客户端，也可以选择浏览器 OAuth。需要手填密钥时再输入 API Key。仅对明确支持免登录的插件选择匿名访问。授权完成后，TF 只同步这个渠道。
 5. 在「模型目录」按渠道查看免费模型，按需要加入「路由分组」。停用后保留配置和授权。要清除已有 Key 和登录信息，请在插件管理中先退出授权，再删除配置。卸载前先停用该包的所有来源。
 
@@ -74,7 +74,7 @@ docker compose run --rm --no-deps gateway node bin/server.js plugin inspect @mag
 docker compose exec -T gateway node bin/server.js --models
 ```
 
-`enabledModels` 列出可对话模型，`mediaModels` 列出可用于其他接口的模型。若为空，请检查 `refreshError`、平台套餐以及插件能否读取该账号的免费标记。插件的 `inspect` 只描述接口与静态目录，不验证账号权益。
+`enabledModels` 列出可对话模型，`mediaModels` 列出可用于其他接口的模型。若为空，先看 `priceStatus` 的停用原因和 `refreshError`，再检查平台套餐以及插件能否读取该账号的免费标记。插件的 `inspect` 只描述接口与静态目录，不验证账号权益。
 
 | 来源 | 指定版本安装的 npm 包 | 开关 | 来源密钥 |
 | --- | --- | --- | --- |
@@ -111,9 +111,12 @@ npm run plugin -- logout workbuddy
 
 ### 额度与切换
 
-- 默认开启 `free_only`，只允许明确标记 `free: true`、没有非零费率或费用且支持相应接口的模型。价格缺失、价格为零、已登录都无法单独证明免费。
+**个人和产品都要核价。** TF 强制开启插件的 `free_only`，只允许支持相应接口、明确声明免费且没有计费冲突的模型。启用 `server.products` 后，渠道和模型还必须在产品名单内，并具备[账号权益记录](server-plan.md#账号权益核验)。任务插件只允许个人模式点名调用。
+
+- [插件价格规则](../config/pricing.json)默认要求 `free: true`。配置指定的标记必须是布尔值 `true`，字符串、零价数字、登录成功或历史实测成功都不能替代该标记。只要另有收费标记、非零费用或相互矛盾的价格信息，TF 就会停用该型号。
+- 启动时同步插件目录，常驻运行时默认每 10 分钟同步。目录异常时立即停用，核验结果满 15 分钟失效。请求发出前，TF 在插件的异步请求头钩子执行后再次检查免费标记、价格及有效期。
 - 例如 `WORKBUDDY_DAILY=10` 可额外限制每天的请求尝试数。默认按 UTC 重置。其他来源替换为表格中的变量前缀即可。
-- 若平台确认有可用赠送额度，允许手动启用 `WORKBUDDY_USE_ALLOWANCE=1`。必须同时指定 `WORKBUDDY_MODELS` 为逗号分隔的模型 ID 和 `WORKBUDDY_DAILY`、`_MONTHLY` 或 `_TOTAL` 中至少一个请求次数上限。这会放开名单内的收费或价格未知模型，可能产生费用。请先在平台设置硬性消费上限。
+- 旧配置中的 `plugin.useAllowance` 或 `WORKBUDDY_USE_ALLOWANCE=1` 不能放行收费或价格未知的模型。保留此开关时，仍需填写 `WORKBUDDY_MODELS`（逗号分隔的模型 ID）和 `WORKBUDDY_DAILY`、`_MONTHLY` 或 `_TOTAL` 中至少一项次数上限。请在平台侧设置超额即停。
 - 网关按本地预算和上游拒绝响应切换。收到 429、402 或可识别的额度不足响应时，`auto` 会跳过同一额度组。流式输出开始后不会重复发送当前请求。所有来源耗尽时返回错误。
 
 ## 其他插件与兼容范围
@@ -127,6 +130,6 @@ TF 内置 [Magpie 社区登记表](https://github.com/magpie-community/plugins/b
 - 纯推理使用 `mode: "chat"`。可能执行外部任务的兼容插件必须用 `mode: "task"`，仅允许显式指定完整的 `来源ID/模型ID`，单并发且不自动切换。任务模式不会为 Linux 服务器提供桌面环境。
 - 暂不支持仅提供 OpenCode 2.x 接口的包、pi 扩展、Magpie 的完整插件界面或远程操作桌面应用。[豆包工作](https://github.com/magpie-community/plugins/tree/main/packages/doubao-work)没有在本项目完成无界面服务器验证。
 
-服务器上需要豆包模型时，使用[火山方舟接口](https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk?lang=zh)。在平台确认目标模型已启用[安心体验模式](https://docs.volcengine.com/docs/ark/free-tokens-only-mode?lang=zh)，再配置 `ARK_TRIAL=1`、`ARK_API_KEY`、`ARK_MODELS` 和 `ARK_DAILY`。平台 Key 与豆包客户端登录分开管理。
+服务器上需要豆包模型时，使用[火山方舟接口](https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk?lang=zh)。在平台确认目标模型已启用[安心体验模式](https://docs.volcengine.com/docs/ark/free-tokens-only-mode?lang=zh)，再配置 `ARK_TRIAL=1`、`ARK_API_KEY`、`ARK_MODELS` 和 `ARK_DAILY`。官方目录还需提供免费证据，只有平台赠额时 TF 仍会停用。平台 Key 与豆包客户端登录分开管理。
 
 **安全边界**　插件由本机桌面端或命令行管理，模型服务不开放插件管理 API。安装禁用 npm 生命周期脚本，`inspect` 和使用插件会运行第三方代码。每个来源使用独立进程，默认工作目录为 `.tfm/plugins/accounts/来源ID`。授权文件按账号保存，权限为 600，未加密。子进程不会继承网关和其他来源的密钥环境变量，但能访问运行账号有权限读取的文件和网络。只运行可信版本，隔离不同信任级别的服务，保护数据卷和备份。
