@@ -3,14 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>token-free-model</title>
+<title>TF</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="plugins.css">
+<link rel="stylesheet" href="sidebar.css">
+<link rel="stylesheet" href="motion.css">
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
 <symbol id="refresh" viewBox="0 0 24 24"><path d="M3.5 11a8.5 8.5 0 0 1 14.6-5L21 9m0-6v6h-6m5.5 4a8.5 8.5 0 0 1-14.6 5L3 15m0 6v-6h6"/></symbol>
-<symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5m-7 7 7-7 7 7"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 16.5v-9m-4 4 4-4 4 4"/></symbol>
+<symbol id="downloadProgress" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="9" opacity=".25"/>
+  <circle cx="12" cy="12" r="9" pathLength="100" stroke-dasharray="100" transform="rotate(-90 12 12)" style="stroke-dashoffset:var(--remaining)"/>
+</symbol>
 <symbol id="duplicate" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
+<symbol id="folderPlus" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M12 10v6m-3-3h6"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l2.5 2.5H20a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></symbol>
+<symbol id="pencil" viewBox="0 0 24 24"><path d="m3 21 1-5L16.2 3.8a2.83 2.83 0 0 1 4 4L8 20zM14 6l4 4"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v2M5.5 6l.9 13a2 2 0 0 0 2 2h7.2a2 2 0 0 0 2-2l.9-13M10 10v7m4-7v7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
 <symbol id="open" viewBox="0 0 24 24"><path d="M7 17 18 6M7 6h11v11"/></symbol>
 <symbol id="shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5ZM9 12l2 2 4-5"/></symbol>
 <symbol id="machine" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
@@ -18,84 +30,208 @@
 <symbol id="moon" viewBox="0 0 24 24"><path d="M20.6 14.7A9 9 0 0 1 9.3 3.4a9 9 0 1 0 11.3 11.3Z"/></symbol>
 <symbol id="cloud" viewBox="0 0 24 24"><path d="M18 18H6a4.5 4.5 0 0 1-.4-9A6.6 6.6 0 0 1 18 10a4 4 0 1 1 0 8Z"/></symbol>
 <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+<symbol id="plug" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0Zm7 10v4"/></symbol>
+<symbol id="routes" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M6 9v6a3 3 0 0 0 3 3h6M9 6h12m-3-3 3 3-3 3"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
 <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 1 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 1 0 7 7l1.5-1.5"/></symbol>
 <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="eyeOff" viewBox="0 0 24 24"><path d="m3 3 18 18M9.5 5.3A10 10 0 0 1 12 5c6.4 0 10 7 10 7s-.9 1.8-2.6 3.6M6 7C3.4 9 2 12 2 12s3.6 7 10 7c2.1 0 4-.8 5.5-1.8M10 10a3 3 0 0 0 4 4"/></symbol>
 <symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
 <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
 <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="5"/><path d="m12 11 8-8m-3 3 3 3m-6 0 2 2"/></symbol>
 <symbol id="switch" viewBox="0 0 24 24"><path d="M4 7h16l-4-4m4 14H4l4 4"/></symbol>
+<symbol id="bot" viewBox="0 0 24 24"><path d="M12 3v4M9 3h3M2 12v3m20-3v3M9 12v2m6-2v2"/><rect x="5" y="7" width="14" height="13" rx="4"/></symbol>
+<symbol id="window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 9v11"/></symbol>
+<symbol id="tools" viewBox="0 0 24 24"><path d="m14 5-2 2 5 5 2-2M4 19l7-7m-6-7 14 14M4 4l4 1-3 3-1-4Zm12 10-2 2 4 4a1.4 1.4 0 0 0 2-2z"/></symbol>
+<symbol id="terminal" viewBox="0 0 24 24"><path d="m5 6 6 6-6 6m8 0h6"/></symbol>
+<symbol id="memory" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+<symbol id="compress" viewBox="0 0 24 24"><path d="M4 9h5V4M3 3l6 6m11 6h-5v5m6 1-6-6m6-12-6 6V4m0 5h5M3 21l6-6v5m0-5H4"/></symbol>
+<symbol id="chart" viewBox="0 0 24 24"><path d="M4 20V4m0 16h16M9 15v-4m5 4V5m5 10V8"/></symbol>
+<symbol id="chat" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11 7.4L4 21l1.2-5A8 8 0 1 1 20 12ZM8 10h8m-8 4h5"/></symbol>
+<symbol id="translate" viewBox="0 0 24 24"><path d="M2 5h12M8 3v2m3 0c-.5 6-4.5 10-9 12M4 9c1 2.5 3 5 6 6m2 6 5-12 5 12m-8-4h6"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m5 20 9-10 7 7"/></symbol>
+<symbol id="sound" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10m4.5-7v4"/></symbol>
+<symbol id="prompt" viewBox="0 0 24 24"><path d="M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 4h8m-8 4h8m-8 4h4"/></symbol>
+<symbol id="account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-5h4a6 6 0 0 1 6 5v1"/></symbol>
+<symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 5h3"/></symbol>
+<symbol id="compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 16 2-6 6-2-2 6z"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+<symbol id="sidebar" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3.5"/><path d="M9 4v16M5 8h1m-1 3h1"/></symbol>
+<symbol id="puzzle" viewBox="0 0 24 24"><path d="M5.5 4.5H9a3 3 0 1 1 6 0h3.5a1 1 0 0 1 1 1V10a3 3 0 1 0 0 5v3.5a1 1 0 0 1-1 1H15a3 3 0 1 1-6 0H5.5a1 1 0 0 1-1-1V15a3 3 0 1 1 0-5V5.5a1 1 0 0 1 1-1Z"/></symbol>
+<symbol id="junction" viewBox="0 0 24 24"><path d="M7 12h2a3 3 0 0 0 3-3V8a3 3 0 0 1 3-3h5M9 12a3 3 0 0 1 3 3v1a3 3 0 0 0 3 3h5m-3-17 3 3-3 3m0 8 3 3-3 3"/><circle cx="4.5" cy="12" r="2.5"/></symbol>
 </svg>
-<aside>
-  <picture class="brand">
-    <source media="(prefers-color-scheme: dark)" srcset="brand/wordmark-dark.svg">
-    <img src="brand/wordmark.svg" alt="token-free-model">
-  </picture>
-  <nav aria-label="主导航">
-    <button data-page="cloud" aria-current="page"><svg><use href="#cloud"/></svg>免费渠道</button>
-    <button data-page="local"><svg><use href="#machine"/></svg>本地模型</button>
-    <button data-page="models"><svg><use href="#box"/></svg>模型目录</button>
-    <button data-page="connect"><svg><use href="#link"/></svg>应用接入</button>
-  </nav>
-  <div class="side-end">
-    <div class="theme" role="radiogroup" aria-label="外观主题">
-      <label title="浅色">
-        <input type="radio" name="theme" value="light" aria-label="浅色">
-        <span><svg aria-hidden="true"><use href="#sun"/></svg><span>浅色</span></span>
-      </label>
-      <label title="深色">
-        <input type="radio" name="theme" value="dark" aria-label="深色">
-        <span><svg aria-hidden="true"><use href="#moon"/></svg><span>深色</span></span>
-      </label>
-      <label title="跟随系统">
-        <input type="radio" name="theme" value="system" aria-label="跟随系统" checked>
-        <span><svg aria-hidden="true"><use href="#machine"/></svg><span>跟随系统</span></span>
-      </label>
-    </div>
-    <button id="openDocs" aria-haspopup="dialog"><svg><use href="#shield"/></svg>隐私政策</button>
-    <div class="gateway">
-      <button id="state" title="查看应用接入"><i class="dot"></i><span>正在启动</span></button>
-      <button id="shortCopy" class="icon" aria-label="复制完整 API 地址" title="复制完整 API 地址" disabled><svg><use href="#duplicate"/></svg></button>
-      <code id="shortURL"></code>
+<div class="windowBar">
+  <div class="windowStart">
+    <div class="brand"><img src="brand/icon.svg" alt="" draggable="false"><strong>TF</strong></div>
+    <button class="icon" id="sidebarToggle" aria-expanded="true" aria-controls="navigation" aria-label="收起侧边栏" title="收起侧边栏">
+      <svg aria-hidden="true"><use href="#sidebar"/></svg>
+    </button>
+  </div>
+  <div class="gateway">
+    <button id="state" aria-expanded="false" aria-controls="gatewayPanel">
+      <i class="dot"></i><span><span class="gatewayName">网关</span><span id="stateText">启动中</span></span>
+      <svg aria-hidden="true"><use href="#right"/></svg>
+    </button>
+    <div class="barPanel" id="gatewayPanel" role="group" aria-label="网关信息" inert>
+      <div class="gatewayHeading">
+        <strong>API 地址</strong>
+        <button class="modelLink" id="gatewayConnect">应用接入<svg aria-hidden="true"><use href="#right"/></svg></button>
+      </div>
+      <div class="gatewayAddress">
+        <code id="shortURL"></code>
+        <button class="icon" id="shortCopy" aria-label="复制完整 API 地址" title="复制完整 API 地址" disabled>
+          <svg aria-hidden="true"><use href="#duplicate"/></svg>
+        </button>
+      </div>
     </div>
   </div>
+  <div class="windowTools">
+    <button id="update" hidden>
+      <svg aria-hidden="true"><use href="#up"/></svg>
+      <span aria-live="polite">更新并重启</span>
+    </button>
+    <button class="icon" id="openDocs" aria-haspopup="dialog" aria-label="隐私政策" title="隐私政策"><svg aria-hidden="true"><use href="#shield"/></svg></button>
+    <button class="icon" id="themeToggle" aria-label="切换外观" aria-haspopup="menu" aria-expanded="false" aria-controls="themePanel">
+      <svg aria-hidden="true"><use href="#machine"/></svg>
+    </button>
+    <div class="barPanel" id="themePanel" role="menu" aria-label="外观主题" inert>
+      <button role="menuitemradio" aria-checked="false" tabindex="-1" value="light">
+        <svg aria-hidden="true"><use href="#sun"/></svg>浅色<svg aria-hidden="true"><use href="#check"/></svg>
+      </button>
+      <button role="menuitemradio" aria-checked="false" tabindex="-1" value="dark">
+        <svg aria-hidden="true"><use href="#moon"/></svg>深色<svg aria-hidden="true"><use href="#check"/></svg>
+      </button>
+      <button role="menuitemradio" aria-checked="true" tabindex="-1" value="system">
+        <svg aria-hidden="true"><use href="#machine"/></svg>跟随系统<svg aria-hidden="true"><use href="#check"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
+<aside aria-label="侧边栏">
+  <nav id="navigation" aria-label="主导航">
+    <span class="navSection">资源</span>
+    <button data-page="cloud" aria-label="免费渠道" aria-current="page"><svg aria-hidden="true"><use href="#cloud"/></svg><span>免费渠道</span></button>
+    <button data-page="plugins" aria-label="插件中心"><svg aria-hidden="true"><use href="#puzzle"/></svg><span>插件<span class="desktopLabel">中心</span></span></button>
+    <button data-page="models" aria-label="模型目录"><svg aria-hidden="true"><use href="#layers"/></svg><span>模型目录</span></button>
+    <span class="navSection">网关</span>
+    <button data-page="groups" aria-label="路由分组"><svg aria-hidden="true"><use href="#junction"/></svg><span>路由分组</span></button>
+    <button data-page="connect" aria-label="应用接入"><svg aria-hidden="true"><use href="#link"/></svg><span>应用接入</span></button>
+  </nav>
 </aside>
 <main id="main">
   <header>
     <h1 id="heading">免费渠道</h1>
-    <p id="hint">接入多个渠道后，额度用完会自动切换。</p>
+    <p id="hint">添加多个渠道后，额度用完会自动切换。</p>
     <div class="headerActions">
       <button class="button" id="sync" disabled><svg><use href="#refresh"/></svg><span>同步模型</span></button>
-      <button class="button" id="update" hidden><svg aria-hidden="true"><use href="#up"/></svg><span aria-live="polite">更新</span></button>
+      <button class="button primary" id="addPlugin" aria-haspopup="dialog" hidden><svg><use href="#plus"/></svg>添加插件</button>
+      <button class="button primary" id="newGroup" aria-haspopup="dialog" hidden><svg><use href="#plus"/></svg>新建分组</button>
     </div>
   </header>
   <div id="notice" class="note" role="status" hidden></div>
   <section id="cloudPage" aria-label="云端渠道"></section>
-  <section id="localPage" aria-label="本地服务" hidden></section>
+  <section id="pluginsPage" aria-label="插件管理" hidden>
+    <div id="pluginStatus" role="status"></div>
+    <div id="pluginBrowser" hidden>
+      <div class="tools" id="pluginTools">
+        <div class="filters" role="group" aria-label="插件视图">
+          <button id="myPlugins" aria-pressed="true"><svg aria-hidden="true"><use href="#box"/></svg>插件管理<span id="installedCount" hidden></span></button>
+          <button id="discoverPlugins" aria-pressed="false"><svg aria-hidden="true"><use href="#compass"/></svg>发现</button>
+        </div>
+        <label class="search"><svg aria-hidden="true"><use href="#search"/></svg><input id="pluginQuery" type="search" maxlength="260" placeholder="搜索插件、作者或标签" aria-label="搜索插件、作者或标签" autocomplete="off" spellcheck="false"></label>
+        <button id="pluginFree" class="button" aria-pressed="false" title="包含提到免费、限时试用的插件">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg>免费或试用
+        </button>
+      </div>
+      <div id="pluginLibrary">
+        <div id="installedPlugins"></div>
+        <div id="pluginFeature" hidden>
+          <div>
+            <h2>探索免费模型</h2>
+            <p>从提供免费额度或限时试用的供应商开始。</p>
+            <button type="button" class="button" id="exploreFree">查看供应商<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+          </div>
+          <div id="featureLogos" aria-hidden="true"></div>
+        </div>
+        <div id="suggestedPlugins"></div>
+      </div>
+      <div id="pluginCatalog" hidden>
+        <div class="groupTitle">
+          <select id="pluginKind" aria-label="按插件类型筛选">
+            <option value="">全部类型</option><option value="provider">供应商</option><option value="agent">Agent</option><option value="page">页面</option>
+            <option value="tools">工具</option><option value="middleware">中间件</option><option value="unknown">类型待确认</option>
+          </select>
+          <select id="pluginOrigin" aria-label="按插件来源筛选">
+            <option value="">全部来源</option><option value="community">Magpie 社区</option>
+            <option value="npm">第三方 npm</option><option value="github">GitHub</option>
+          </select>
+          <small id="pluginCount" role="status"></small>
+          <button class="icon" id="pluginRefresh" aria-label="刷新插件目录" title="刷新插件目录"><svg><use href="#refresh"/></svg></button>
+        </div>
+        <div id="pluginWarnings" role="status" hidden></div>
+        <div id="pluginResults"></div>
+        <button id="pluginMore" class="more" hidden>显示更多</button>
+      </div>
+    </div>
+  </section>
   <section id="modelsPage" hidden>
     <div class="tools">
-      <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索模型名称或 ID" aria-label="搜索模型名称或 ID" autocomplete="off"></label>
+      <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索名称、ID 或厂商" aria-label="搜索名称、ID 或厂商" autocomplete="off"></label>
       <select id="provider" aria-label="按渠道筛选"></select>
       <label class="check"><input id="onlyEnabled" type="checkbox">仅已启用</label>
     </div>
     <div class="filters" id="filters" role="group" aria-label="按输出类型筛选"></div>
     <div id="channelDetail"></div>
-    <div id="rows"></div>
+    <div id="rows">
+      <div class="groupTitle" role="status" aria-atomic="true"><h2 id="modelCount"></h2><small id="availableCount"></small></div>
+      <p id="modelEmpty" class="empty" hidden></p>
+      <div id="modelList" class="panel" hidden></div>
+      <button id="modelMore" class="more" hidden></button>
+    </div>
+  </section>
+  <section id="groupsPage" aria-label="路由分组" hidden>
+    <p id="groupReadOnly" class="note" hidden></p>
+    <section id="builtinGroups" aria-labelledby="builtinTitle" hidden>
+      <div class="groupTitle">
+        <h2 id="builtinTitle">内置分组</h2>
+        <small>随已启用的模型自动更新</small>
+      </div>
+      <div id="builtinList" class="panel routeList"></div>
+    </section>
+    <div id="myGroups" class="groupTitle" hidden>
+      <h2>我的分组</h2>
+      <small>本组 → 其他分组 → 未分组模型</small>
+    </div>
+    <div id="magpieGroupError" class="note line" role="status" hidden>
+      <span>分组已在本机保存，未能同步到 Magpie。</span>
+      <button id="retryMagpieGroups" class="retry" aria-label="重试同步到 Magpie"><svg aria-hidden="true"><use href="#refresh"/></svg>重试</button>
+    </div>
+    <div id="groupList" class="routeList"></div>
   </section>
   <section id="connectPage" hidden>
     <h2>本机 API</h2>
     <div class="panel">
       <div class="pair"><span>接口地址</span><code id="url">等待启动</code><button id="copy" class="button"><svg><use href="#duplicate"/></svg>复制地址</button></div>
       <div class="pair"><span>默认模型</span><code>auto</code><small>额度不足时自动切换</small></div>
-      <div class="pair"><span>仅用本地</span><code>auto-local</code><small>仅在本地来源中选择</small></div>
+      <div class="pair" id="localRoute" hidden><span>仅用本地</span><code>auto-local</code><small>仅在本地来源中选择</small></div>
       <div class="pair"><span>访问方式</span><span id="authMode"></span><button id="localMode" role="switch" aria-checked="false" hidden><i></i>本机免 Key（仅本次）</button></div>
     </div>
     <p class="caption" id="connectNote"></p>
-    <h2>接入 Magpie</h2>
-    <div class="panel inset">
-      <button class="button primary" id="magpie"><svg><use href="#open"/></svg>添加到 Magpie</button>
-      <p>也可以在 Magpie 添加插件 <code>github:anthonyli/token-free-model-plugin</code>。两种接入方式任选其一。</p>
+    <h2>快捷接入</h2>
+    <div class="panel">
+      <div class="inset integration">
+        <span class="mark pluginLogo"><img src="marks/magpie.svg" alt=""></span>
+        <div>
+          <strong>Magpie</strong>
+          <p>在 Agent 页切换分组或模型。本机免 Key 时，分组的增删和改名会自动同步。</p>
+          <p>也可安装插件 <code>github:anthonyli/token-free-model-plugin</code></p>
+        </div>
+        <button class="button primary" id="magpie"><svg><use href="#open"/></svg>添加到 Magpie</button>
+      </div>
     </div>
-    <h2>最近请求</h2><p id="event">暂无请求</p>
+    <h2>最近请求</h2><p id="event" role="status">暂无请求</p>
     <h2>软件更新</h2>
     <button class="panel pair" id="autoDownload" role="switch" aria-checked="true" aria-label="自动下载更新" aria-describedby="updateHint" disabled>
       <span>自动下载更新<small class="secondary" id="updateHint"></small></span>
@@ -104,16 +240,30 @@
   </section>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="pluginDialog" aria-labelledby="pluginTitle">
+  <form id="pluginForm" autocomplete="off">
+    <div class="dialogHeader">
+      <h2 id="pluginTitle" tabindex="-1"></h2>
+      <button type="button" class="icon" id="pluginClose" aria-label="关闭"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="pluginBody"></div>
+    <p id="pluginError" role="alert" hidden></p>
+    <div id="pluginActions" class="actions"></div>
+  </form>
+</dialog>
 <dialog id="editor" aria-labelledby="editTitle">
   <form id="editorForm">
     <div class="dialogHeader"><div id="editMark"></div><h2 id="editTitle"></h2><button type="button" id="dismiss" class="icon" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
     <p id="editHint"></p>
     <div id="fields">
       <div class="fieldTitle"><label for="secret">API Key</label><button type="button" class="external" id="getKey">申请 Key<svg><use href="#open"/></svg></button></div>
-      <input type="password" id="secret" placeholder="粘贴平台提供的 API Key" autocomplete="new-password" autocapitalize="off" spellcheck="false" maxlength="4096">
+      <div class="secretField">
+        <input type="password" id="secret" placeholder="粘贴平台提供的 API Key" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096">
+        <button type="button" id="toggleKey" class="icon" aria-controls="secret" aria-label="显示 API Key" title="显示 API Key"><svg aria-hidden="true"><use href="#eye"/></svg></button>
+      </div>
       <div id="allowance">
         <label class="fieldTitle" for="modelsInput">模型 ID</label>
-        <input id="modelsInput" placeholder="填写平台上的完整模型 ID，多个用逗号分隔" autocomplete="off" spellcheck="false">
+        <input id="modelsInput" placeholder="完整模型 ID，多个用逗号分隔" autocomplete="off" spellcheck="false">
         <label class="fieldTitle" for="daily">每日请求上限</label>
         <input id="daily" type="number" min="1" step="1" placeholder="按账号的免费额度设置" inputmode="numeric">
         <small>只限制网关请求次数。请先在平台确认免费额度和计费设置。</small>
@@ -123,11 +273,44 @@
     <p id="storage" class="caption"></p>
     <p id="formError" role="alert" hidden></p>
     <div class="actions">
-      <button type="button" class="remove" id="remove" hidden>移除配置</button>
+      <button type="button" class="remove" id="remove" hidden>移除本机记录</button>
       <button type="button" class="button" id="cancel">取消</button>
       <button type="submit" class="button primary" id="save">保存并启用</button>
     </div>
   </form>
+</dialog>
+<dialog id="groupEditor" aria-labelledby="groupTitle">
+  <form id="groupForm">
+    <div class="dialogHeader">
+      <h2 id="groupTitle">新建分组</h2>
+      <button type="button" id="groupDismiss" class="icon" aria-label="关闭"><svg><use href="#close"/></svg></button>
+    </div>
+    <div id="groupFields">
+      <label class="fieldTitle" for="groupId">分组名</label>
+      <div class="groupIdField"><code>group/</code><input id="groupId" placeholder="pageon-text" aria-describedby="groupCopyHint groupNameHint" autocomplete="off" spellcheck="false" autofocus></div>
+      <p id="groupCopyHint" class="caption" hidden></p>
+      <p id="groupNameHint" class="caption warn" role="status" hidden></p>
+      <div class="fieldTitle"><span>已启用模型</span><label class="check"><input id="groupSelectedOnly" type="checkbox">仅看已选<span id="groupCount" role="status"></span></label></div>
+      <div class="tools">
+        <label class="search"><svg><use href="#search"/></svg><input type="search" id="groupQuery" placeholder="渠道或模型" aria-label="搜索渠道或模型 ID" autocomplete="off"></label>
+        <select id="groupType" aria-label="按输出类型筛选"></select>
+      </div>
+      <div id="groupChoices" class="panel" role="group" aria-label="选择模型"></div>
+      <p class="caption">按勾选顺序排列，重新勾选可移到末尾。<br>分组保存到 groups.local.json，供同一工作目录下的桌面端、tfm 命令行和服务共用。</p>
+    </div>
+    <p id="groupDeleteHint" hidden></p>
+    <p id="groupError" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="button" id="groupCancel">取消</button>
+      <button type="submit" class="button primary" id="groupSave">保存分组</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="modelDetails" aria-labelledby="modelDetailsTitle">
+  <div class="dialogHeader"><h2 id="modelDetailsTitle">模型详情</h2>
+    <form method="dialog"><button class="icon" aria-label="关闭"><svg><use href="#close"/></svg></button></form>
+  </div>
+  <article id="modelInfo" tabindex="0" autofocus aria-label="模型信息"></article>
 </dialog>
 <dialog id="documents" aria-labelledby="docTitle">
   <div id="docHeader" class="dialogHeader"><h2 id="docTitle">隐私政策</h2>
@@ -135,7 +318,12 @@
   </div>
   <article id="docText" tabindex="0" autofocus aria-label="隐私政策正文"></article>
 </dialog>
+<script src="motion.js"></script>
+<script src="plugin-identity.js"></script>
 <script src="app.js"></script>
+<script src="plugins.js"></script>
+<script src="model-details.js"></script>
+<script src="groups.js"></script>
 <script src="documents.js"></script>
 <script src="updates.js"></script>
 </body></html>

@@ -24,13 +24,19 @@ function renderPolicy(text){
 let docRequest=0;
 $('openDocs').onclick=async()=>{
   const request=++docRequest,body=$('docText');
-  body.textContent='正在读取…';
-  $('documents').showModal();
+  body.textContent='正在读取隐私政策…';
+  body.setAttribute('aria-busy','true');
+  motion.open($('documents'));
   body.scrollTop=0;
   try{
     const text=await call('ReadDocument','privacy');
-    if(request===docRequest)body.replaceChildren(renderPolicy(text));
+    if(request===docRequest && $('documents').open){
+      body.replaceChildren(renderPolicy(text));
+      motion.change(body);
+    }
   }catch{
-    if(request===docRequest)body.textContent='无法读取隐私政策，请检查安装包是否完整。';
+    if(request===docRequest && $('documents').open) motion.text(body,'无法读取隐私政策，请检查安装包是否完整。');
+  }finally{
+    if(request===docRequest) body.removeAttribute('aria-busy');
   }
 };

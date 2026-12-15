@@ -1,0 +1,106 @@
+:root{
+  --press:75ms;--feedback:130ms;--travel:210ms;--reveal:180ms;
+  --arrive:cubic-bezier(.2,.8,.2,1);--depart:cubic-bezier(.4,0,.8,.4);
+}
+.tracked{position:relative;isolation:isolate}
+.selection{position:absolute;pointer-events:none;z-index:-1;transform-origin:left center;background:var(--wash);border-radius:7px}
+nav .selection{border-radius:9px;background:var(--nav-selection)}
+.filters .selection{border-radius:calc(var(--action-radius) - 3px);background:var(--bg);box-shadow:0 1px 3px #0002,inset 0 0 0 1px var(--line)}
+nav.tracked button[aria-current],
+.filters.tracked button[aria-pressed=true],#pluginTools .tracked [aria-pressed=true]{background:transparent;box-shadow:none}
+button.confirmed svg{color:var(--online);stroke-width:2.5}
+#toast{opacity:0;visibility:hidden;pointer-events:none}
+#toast.present{opacity:1;visibility:visible}
+@media(forced-colors:none){
+  input[type=checkbox]{
+    appearance:none;-webkit-appearance:none;display:grid;place-items:center;
+    border-radius:4px;border:1px solid var(--muted);background:var(--bg);cursor:pointer
+  }
+  input[type=checkbox]:checked{background:var(--solid);border-color:var(--solid)}
+  input[type=checkbox]::before{
+    content:"";width:8px;height:4px;border:solid var(--on-solid);border-width:0 0 2px 2px;
+    transform:translateY(-1px) rotate(-45deg) scale(.65);opacity:0
+  }
+  input[type=checkbox]:checked::before{opacity:1;transform:translateY(-1px) rotate(-45deg)}
+}
+@media(prefers-reduced-motion:no-preference){
+  :root,body,main,aside,.windowBar,.panel,dialog,.selection,.dot,.search,input,select,
+  .source,#groupChoices .model,[role=switch] i,nav svg,button{
+    transition:background-color var(--feedback) var(--arrive),color var(--feedback) var(--arrive),
+      border-color var(--feedback) var(--arrive)
+  }
+  button{
+    transition-property:background-color,color,border-color,opacity,transform;
+    transition-duration:var(--feedback)
+  }
+  /* The list shares its surface with the page. A theme switch must not
+     schedule a color transition on every row and every offscreen button. */
+  :is(#modelList,#groupList,#pluginResults) button{transition-property:opacity,transform}
+  .pluginCard,.routeGroup,#groupChoices .model,#groupChoices input[type=checkbox]:not(:focus){
+    transition-property:transform
+  }
+  #groupChoices .model:focus-within{transition-property:background-color}
+  button:enabled:active:not([role=switch],.more){
+    transform:scale(.975);transition-duration:var(--press)
+  }
+  .icon:enabled:active svg,.check:active input:enabled{transform:scale(.88)}
+  button[data-tip]::after{transition:opacity var(--feedback) var(--arrive)}
+  #state svg,.icon svg,.check input,#groupChoices input{transition:transform var(--feedback) var(--arrive)}
+  .barPanel{
+    transform:translateY(-3px) scale(.985);
+    transition:opacity var(--feedback) var(--depart),transform var(--feedback) var(--depart),visibility 0s var(--feedback)
+  }
+  .barPanel:not([inert]){
+    transform:none;
+    transition:opacity var(--feedback) var(--arrive),transform var(--reveal) var(--arrive)
+  }
+  input[type=checkbox]::before{transition:transform var(--feedback) var(--arrive),opacity var(--press) var(--arrive)}
+  #groupChoices label:active input:enabled{transform:scale(.88)}
+  [role=switch] i:after{transition:transform var(--reveal) var(--arrive),background-color var(--feedback) var(--arrive)}
+  :is(#sync,#pluginRefresh,.retry)[aria-busy=true] svg,
+  #update[aria-busy=true] svg:has([href="#refresh"]){animation:spin 950ms linear infinite}
+  #modelList .retry[aria-busy=true] svg{animation:none}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes appear{from{opacity:0}}
+  :is(.note,[role=alert],#pluginWarnings,#update):not([hidden]){animation:appear var(--feedback) var(--arrive)}
+
+  #toast{
+    transform:translate(-50%,6px);
+    transition:opacity var(--feedback) var(--depart),transform var(--feedback) var(--depart),visibility 0s var(--feedback)
+  }
+  #toast.present{
+    transform:translate(-50%,0);
+    transition:opacity var(--reveal) var(--arrive),transform var(--reveal) var(--arrive)
+  }
+  @starting-style{#toast.present{opacity:0;transform:translate(-50%,6px)}}
+
+  dialog,dialog::backdrop{
+    opacity:0;
+    transition:opacity var(--feedback) var(--depart),transform var(--feedback) var(--depart),
+      display var(--feedback) allow-discrete,overlay var(--feedback) allow-discrete
+  }
+  dialog{transform:translateY(5px) scale(.985)}
+  dialog[open],dialog[open]::backdrop{
+    opacity:1;transform:none;
+    transition:opacity var(--reveal) var(--arrive),transform var(--travel) var(--arrive)
+  }
+  @starting-style{
+    dialog[open],dialog[open]::backdrop{opacity:0}
+    dialog[open]{transform:translateY(8px) scale(.975)}
+  }
+  dialog:not([open]){pointer-events:none}
+  dialog.leaving{display:block;position:fixed;inset:0;z-index:2}
+  #modelDetails.leaving,#documents.leaving{display:flex;flex-direction:column}
+  /* WebKit removes ::backdrop as soon as the dialog leaves the top layer. */
+  @supports (not (overlay:auto)) and selector(body:has(dialog[open])){
+    dialog::backdrop{background:transparent}
+    body::before{
+      content:"";position:fixed;inset:0;pointer-events:none;z-index:2;
+      background:#11182750;opacity:0;visibility:hidden;
+      transition:opacity var(--feedback) var(--depart),visibility 0s var(--feedback)
+    }
+    body:has(dialog[open])::before{
+      opacity:1;visibility:visible;transition:opacity var(--reveal) var(--arrive)
+    }
+  }
+}
