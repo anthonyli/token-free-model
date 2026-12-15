@@ -5,6 +5,7 @@ import { startGatewayServer } from '../src/server.js';
 import { ccSwitchApps, ccSwitchOrder } from '../src/cc-switch.js';
 import { readCCSwitchRoutes, saveCCSwitchRoute, saveDesktopGroups, saveDesktopKilo } from '../src/desktop-settings.js';
 import { defaultConfig, kiloProvider } from '../src/presets.js';
+import { freeKeyController, saveFreeKey } from '../src/free-keys.js';
 import { applyPluginSettings, createPluginController } from '../src/plugin-settings.js';
 import { loadProviderChange, loadWorkspace, settingsFlags, workspaceSettings } from '../src/workspace.js';
 
@@ -14,6 +15,20 @@ const print = (data) => console.log(JSON.stringify(data));
 
 async function main() {
   if (args.length === 1 && args[0] === '--settings-flags') return print(settingsFlags());
+  if (args[0] === 'free-key') {
+    const [, id, action] = args;
+    if (args.length !== 3 || !['confirm', 'revoke'].includes(action)) {
+      throw new Error('用法：tfm free-key <渠道ID> <confirm|revoke>');
+    }
+    const { dir } = workspaceSettings();
+    saveFreeKey(id, action === 'confirm', loadProviderChange(id, dir), dir);
+    return console.log(id + (action === 'confirm' ? ' 已确认当前密钥的免费资格' : ' 已撤销免费资格确认') +
+      '。独立运行的网关重启后生效，仍须通过官网核价。');
+  }
+  if (args.length === 1 && args[0] === 'offers') {
+    const { freeDirectory } = await import('../src/free-directory.js');
+    return print(freeDirectory());
+  }
   if (args[0] === 'plugin') {
     const { pluginCommand } = await import('../src/plugin-cli.js');
     const rest = args.slice(1);
@@ -29,6 +44,8 @@ async function main() {
   status    查看本机网关是否就绪，不调用模型
   models    查看来源、模型与预算（兼容 --models）
   catalog   查询可发现的模型目录（兼容 --catalog）
+  offers    离线查看免费资源、分类、接入方式和限制
+  free-key  用 tfm free-key <渠道ID> <confirm|revoke> 确认或撤销当前免费密钥
   plugin    使用 tfm plugin --help 查看插件命令
 不带命令时启动网关。非回环地址必须配置网关访问密钥。`);
     return;
@@ -75,6 +92,7 @@ async function main() {
   process.once('SIGTERM', stop);
   if (desktop) {
     gateway.ccSwitchRoutes = readCCSwitchRoutes(dir);
+    const freeKeys = !path && freeKeyController(gateway, dir, loadProviderChange);
     const kiloSource = path ? 'config' : env.KILO_FREE ? (process.env.KILO_FREE ? 'process' : 'env') : '';
     const canToggleKilo = !kiloSource;
     let lastEvent;
@@ -124,7 +142,7 @@ async function main() {
         else refreshedAt = Date.now();
       } else if (event) lastEvent = { type: event.type, provider: event.provider, model: event.model, at: Date.now() };
       const sources = visibleSources(gateway).map(source => ({
-        ...source, retryCount: retries.get(source.provider) ?? 0,
+        ...source, ...(!path && freeKeys.details(source.provider)), retryCount: retries.get(source.provider) ?? 0,
       }));
       print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, canToggleKilo, kiloSource,
         syncingProviders: [...gateway.refreshing.keys()].filter(Boolean),
@@ -136,6 +154,18 @@ async function main() {
     timer = setInterval(report, 15_000);
     input = createInterface({ input: process.stdin, terminal: false });
     input.on('line', (line) => {
+      const key = /^freekey:(\d{1,20}):(.*)$/.exec(line);
+      if (!stopping && key) {
+        const [, requestID, command] = key;
+        try {
+          const [, id, action, revision] = /^([a-z0-9-]{1,64}):(on|off):([a-f0-9]{32})$/.exec(command);
+          freeKeys.set(id, action === 'on', revision);
+        } catch {
+          return print({ status: 'freekey-error', requestID, message: '无法更新确认，请核对当前密钥、配置来源和文件权限后重试。' });
+        }
+        report();
+        return print({ status: 'freekey-saved', requestID });
+      }
       const plugin = /^plugin:(\d{1,20}):/.exec(line);
       if (!stopping && plugin) return void pluginAction(plugin[1], line.slice(plugin[0].length));
       const provider = /^provider:(\d{1,20}):(.*)$/.exec(line);
