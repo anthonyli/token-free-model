@@ -1,5 +1,8 @@
 import { classifyModel, isChatModel, isMediaModel } from './modalities.js';
 import { modelDetail } from './model-details.js';
+import { providerPresets } from './channel-presets.js';
+
+const { localPaths } = providerPresets;
 
 // A loopback endpoint can still serve remote models. Check the catalog and
 // Ollama's per-model metadata before exposing any model to the router.
@@ -29,7 +32,7 @@ function catalog(rows, identify, checkPrice) {
 }
 
 async function ollamaModels(root, getJSON, checkPrice) {
-  const tags = await getJSON(`${root}/api/tags`);
+  const tags = await getJSON(`${root}${localPaths.ollama}`);
   const rows = catalog(tags?.models, (row) => row.name ?? row.model, checkPrice);
   const results = [];
   const queue = rows.entries();
@@ -38,7 +41,7 @@ async function ollamaModels(root, getJSON, checkPrice) {
     for (const [index, [id, tag]] of queue) {
       let info;
       try {
-        info = await getJSON(`${root}/api/show`, { model: id });
+        info = await getJSON(`${root}${localPaths.ollamaDetails}`, { model: id });
       } catch {
         failures++;
         continue;
@@ -67,17 +70,17 @@ export async function discoverLocalModels(provider, getJSON, allowModel = () => 
   const root = provider.baseURL.replace(/\/v1$/, '');
   const configured = new Map(provider.models?.map((model) => [model.id, model]));
   const blocked = new Set();
-  const checkPrice = (id, row) => { if (!allowModel(row)) blocked.add(id); };
+  const checkPrice = (id, row) => { if (!allowModel(row, id)) blocked.add(id); };
   let rows;
   if (provider.kind === 'ollama') {
     rows = await ollamaModels(root, getJSON, checkPrice);
   } else if (provider.kind === 'lmstudio') {
-    const body = await getJSON(`${root}/api/v1/models`);
+    const body = await getJSON(`${root}${localPaths.lmstudio}`);
     rows = catalog(body?.models, (row) => row.key, checkPrice);
   } else if (provider.kind === 'local') {
     // OpenAI's model list has no standard locality or task fields. Only use
     // this adapter for explicitly trusted local OpenAI-compatible servers.
-    const body = await getJSON(`${provider.baseURL}/models`);
+    const body = await getJSON(`${provider.baseURL}${localPaths.openai}`);
     rows = catalog(body?.data, (row) => row.id, checkPrice);
   } else {
     throw new Error('未知的本地模型来源');

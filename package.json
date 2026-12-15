@@ -28,7 +28,7 @@
     "check": "node --check bin/server.js && node -e \"import('./src/index.js')\""
   },
   "files": [
-    "src/*.js", "bin/server.js", "examples/node-app.js", "examples/smoke.js",
+    "src/*.js", "config/providers.json", "config/pricing.json", "config/offers.json", "config/official-pages.json", "config/agnes-prices.json", "bin/server.js", "examples/node-app.js", "examples/smoke.js",
     "examples/agnes.config.json", "examples/mixed.config.json", "examples/workbuddy.config.json",
     "plugins/token-free-model-plugin/index.mjs", "plugins/token-free-model-plugin/package.json",
     "plugins/token-free-model-plugin/README.md", "plugins/token-free-model-plugin/LICENSE",

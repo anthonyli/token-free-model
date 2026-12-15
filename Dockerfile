@@ -2,6 +2,7 @@ FROM node:22.24.0-alpine
 WORKDIR /app
 COPY package.json LICENSE PRIVACY.md THIRD_PARTY_NOTICES ./
 COPY src ./src
+COPY config ./config
 COPY bin ./bin
 COPY examples ./examples
 USER node

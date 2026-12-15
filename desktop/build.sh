@@ -36,6 +36,8 @@ iconutil -c icns "$iconset" -o "$resources/AppIcon.icns"
 # any .env, custom configuration or quota files remain outside the bundle.
 cp ../bin/server.js "$gateway/bin/"
 cp ../src/*.js "$gateway/src/"
+mkdir -p "$gateway/config"
+cp ../config/providers.json ../config/pricing.json ../config/offers.json ../config/official-pages.json ../config/agnes-prices.json "$gateway/config/"
 cp ../examples/agnes.config.json "$gateway/examples/"
 cp ../package.json ../LICENSE ../PRIVACY.md ../THIRD_PARTY_NOTICES "$gateway/"
 cp "$(go env GOROOT)/LICENSE" "$resources/License-go.txt"

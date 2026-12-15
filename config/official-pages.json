@@ -1,0 +1,100 @@
+{
+  "planConflicts": [
+    "不再免费", "取消免费", "免费已结束", "免费活动已结束", "免费套餐已下线", "免费赠额已失效",
+    "自动扣费", "自动转为付费", "自动升级为付费", "超额自动计费", "强制升级为付费",
+    "no longer free", "free plan has ended", "free tier has been discontinued", "free plan discontinued",
+    "free credits are no longer available", "will be billed automatically", "will be automatically billed",
+    "automatically switch to a paid plan", "automatically upgraded to a paid plan", "free credits have expired"
+  ],
+  "exhaustedCodes": ["insufficient_quota", "quota_exceeded", "quota_exhausted", "insufficient_balance", "insufficient_credits", "credit_exhausted", "billing_hard_limit_reached", "free_quota_exceeded"],
+  "conflicts": [
+    "收费", "付费", "调价", "计价", "扣费", "扣款", "按量", "积分", "免费额度", "收取", "费用",
+    "恢复计费", "开始计费", "计费调整", "不再免费", "停止免费", "限免", "免费结束", "取消免费",
+    "免费期", "体验期", "试用期", "体验结束", "活动结束", "已结束", "到期", "暂停", "下线", "免费至", "截止", "截至",
+    "免费已结束", "免费已取消", "结束免费", "停止服务", "转为商用", "涨价", "超额", "计费生效", "计费标准调整",
+    "paid", "charged", "charges", "charging", "billing", "no longer free", "free until", "trial end", "trial expire"
+  ],
+  "channels": {
+    "bilibili": {
+      "url": "https://raw.githubusercontent.com/bilibili/Index-Translate/main/README_zh.md",
+      "format": "markdown",
+      "model": "Index-Translate-35B-A3B",
+      "proof": [
+        "官方免费 API 现已开放！",
+        "直接免费调用 **Index-Translate-35B-A3B** 旗舰翻译模型。",
+        "Base URL: `https://index-translate.bilibili.com/v1`",
+        "#### 方式一：免费公网 API 快速调用（无需本地 GPU）",
+        "你可以直接免费调用公网 35B-A3B 模型接口"
+      ]
+    },
+    "moss": {
+      "url": "https://platform.moss.cn/docs/models/moss-vl-1.0",
+      "format": "html",
+      "model": "moss-vl-1.0",
+      "proof": [
+        "MOSS-VL-1.0 - MOSS API",
+        "ENDPOINT POST /v1/responses 当前调用路径",
+        "默认使用稳定模型 ID moss-vl-1.0；",
+        "计费 限时免费。 0 积分 查看完整计费标准"
+      ]
+    },
+    "dots": {
+      "url": "https://dots.ai/platform/docs",
+      "format": "bundle",
+      "assets": { "dir": "/platform/assets/", "entry": "index-", "module": "ApiDocsPage-" },
+      "model": "dots3-note-prev",
+      "proof": [
+        "https://note3-prev-api.askdiandian.com/v1/chat/completions",
+        "model:\"dots3-note-prev\",input:\"$0.14\",output:\"$0.28\"",
+        "\"data-testid\":\"free-trial-note-zh\"",
+        "\" 当前免费体验，暂不收费。恢复收费前将通过官网及 API 页面提前告知。 \"",
+        "\"data-testid\":\"free-trial-note-en\"",
+        "The service is currently available free of charge.",
+        "before billing resumes."
+      ]
+    },
+    "cloudflare": {
+      "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/index.md",
+      "format": "markdown",
+      "proof": ["# Pricing", "All limits reset daily at 00:00 UTC.", "| Workers Free | 10,000 Neurons per day | N/A - Upgrade to Workers Paid |", "| Workers Paid | 10,000 Neurons per day | $0.011", "Some models require a paid billing method. This applies to", "`@cf/moonshotai/kimi-k2.6`", "## Pay with AI Gateway credits", "## LLM model pricing", "| @cf/meta/llama-3.2-1b-instruct |"],
+      "paidList": ["Some models require a paid billing method.", "## Pay with AI Gateway credits"],
+      "plan": {
+        "lookup": "neurons", "path": "/client/v4/graphql", "daily": 10000, "reset": "utcDay",
+        "quotaCodes": ["3036"], "paidCodes": ["5035"],
+        "unavailable": "未取得今日用量，无法确认余量。仅按已确认的 Workers Free 上限使用，收到耗尽提示即停。"
+      },
+      "reason": "官网列有每日免费额度，尚未核实 Workers Free 套餐和该模型是否需要付费方式。付费套餐超额会扣费。"
+    },
+    "rime": {
+      "plan": { "unavailable": "官方未提供共享赠额余额查询，额度不足时停用。请在 Rime 控制台核对。" },
+      "url": "https://www.rime.ai/pricing",
+      "format": "html",
+      "proof": ["Free Try every Rime model", "$0 /mo No card required", "$50 of usage every month", "Mist v3, Coda v2"],
+      "reason": "官网列有每月共享赠额，尚未核实账号是否为未绑卡的 Free 档及剩余额度。"
+    },
+    "elevenlabs": {
+      "plan": { "lookup": "subscription", "path": "/v1/user/subscription", "tier": "free", "status": "free", "limit": 10000 },
+      "url": "https://elevenlabs.io/pricing/api",
+      "format": "html",
+      "proof": ["ElevenAPI Pricing", "Free / Pay as you go", "Free includes 10,000 characters", "Voice Library", "voices cannot be used through the API on Free."],
+      "reason": "官网列有免费字符额度，尚未核实 Free 套餐、音色权限及剩余额度，也无法排除按量扣费和自动充值。"
+    },
+    "scaledown": {
+      "plan": { "unavailable": "官方未提供剩余赠额查询，额度不足时停用。请在 ScaleDown 控制台核对。" },
+      "url": "https://scaledown.ai/pricing/",
+      "format": "html",
+      "proof": ["Pricing | ScaleDown", "Compress, Summarize, Extract, Classify", "$0.05 per 1M tokens", "50M free tokens to start", "All four models included"],
+      "reason": "官网列有新账号赠额，常规调用按量计费。无法确认剩余赠额和用完后会否扣费。"
+    },
+    "unisound": {
+      "plan": {
+        "unavailable": "官方未提供 U Plan 剩余额度查询，额度不足时停用。请在控制台分别核对通用积分和 U2-RadiMed 赠额。",
+        "quotaCodes": ["220107", "220109"], "inactiveCodes": ["220108"]
+      },
+      "url": "https://maas.unisound.com/docs/token-plan/overview",
+      "format": "html",
+      "proof": ["U Plan", "U2-Flash", "U2-Med", "Free Standard Plus 每周积分 2500", "5 小时动态窗口积分 500", "U2-RadiMed 赠送额度"],
+      "reason": "官网列有 U Plan 免费档，尚未核实已领取 Free、使用专属密钥及剩余额度。按量计费密钥会扣费。"
+    }
+  }
+}
