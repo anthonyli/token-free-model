@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">TF</title>
+  <path fill="#19191B" d="M43 0H85C100 0 108 0 116 6A30 30 0 0 1 122 12C128 20 128 28 128 43V85C128 100 128 108 122 116A30 30 0 0 1 116 122C108 128 100 128 85 128H43C28 128 20 128 12 122A30 30 0 0 1 6 116C0 108 0 100 0 85V43C0 28 0 20 6 12A30 30 0 0 1 12 6C20 0 28 0 43 0Z"/>
+  <path fill="#FAF9F6" transform="translate(18 20.5) scale(.75)" d="M3 40A26 26 0 0 1 29 14H125A26 26 0 0 1 99 40H92A40 40 0 0 0 52 80V95L26 116V40Z" />
+  <path transform="translate(18 20.5) scale(.75)" fill="#FF6428" d="M62 80A30 30 0 0 1 92 50H118A26 26 0 0 1 92 76H88V95L62 116Z"/>
+</svg>

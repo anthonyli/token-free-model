@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TF · Token 自由 | 功能架构与实现</title>
+<style>
+:root {
+  --ink:#191e26; --muted:#536071; --line:#dce1e5; --paper:#fff; --soft:#f4f6f7;
+  --red:#be4514; --orange:#f45118; --blue:#325e99; --teal:#126c63;
+  font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink); background:var(--soft);
+}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,dl,dd,figure{margin:0}
+button,input{color:inherit;font:inherit}
+button{cursor:pointer;background:transparent;border:0;padding:0}
+a{color:#254f7f;text-decoration-thickness:1px;text-underline-offset:3px}
+button:focus-visible,a:focus-visible{outline:3px solid #5088d7;outline-offset:3px}
+code,.mono,.step{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+code{font-size:.91em;color:#34475e;overflow-wrap:anywhere;background:#eff3f6;padding:.11em .26em;border-radius:4px}
+[hidden]{display:none!important}
+main{container-type:inline-size;max-width:1270px;margin:auto;padding:0 24px 48px}
+.toolbar,.actions,.legends,.head,.brand,.foot,.lane-title,.nav,.bar,.refs,.node{display:flex;align-items:center}
+.toolbar,.head,.foot,.nav,.bar{justify-content:space-between;gap:12px}
+.toolbar{padding:16px 0;color:var(--muted);font-size:14px;flex-wrap:wrap}
+.actions,.legends,.refs{gap:10px;flex-wrap:wrap}
+.action{padding:7px 14px;background:white;border:1px solid #cbd3db;border-radius:8px;font-size:14px;font-weight:500;white-space:nowrap}
+.action:hover{border-color:#69737d}
+.action.main{background:var(--ink);color:white;border-color:var(--ink)}
+.action.main:hover{background:#343c45}
+#map{background:white;border:1px solid var(--line);border-radius:18px;padding:30px 38px 22px;position:relative}
+.brand{gap:16px}
+.brand svg{flex:none;width:57px;height:57px}
+h1{font-size:32px;line-height:1.25;letter-spacing:-.7px;font-weight:700}
+.head p{font-size:15px;color:var(--muted);margin-top:5px}
+.stamp{text-align:right;font-size:13px;color:var(--muted);line-height:1.7}
+.stamp b{display:block;font-size:14px;color:var(--ink);font-weight:600}
+.legends{font-size:13px;gap:20px;color:#4d5763}
+.legends span{display:flex;gap:6px;align-items:center}
+.legends i{width:26px;height:0;border-top:2px solid;position:relative}
+.legends i:after{content:"";position:absolute;top:-5px;right:-1px;border-left:6px solid;border-top:4px solid transparent;border-bottom:4px solid transparent}
+.bar{margin:24px 0 13px;border-top:1px solid var(--line);padding-top:16px;flex-wrap:wrap}
+h2{font-size:17px;line-height:1.5;font-weight:650}
+#network{position:relative}
+#edges{position:absolute;width:100%;height:100%;left:0;top:0;pointer-events:none;overflow:visible;z-index:1}
+.starts,.lanes,.stores{display:grid}
+.starts{grid-template-columns:repeat(4,minmax(0,1fr));gap:3.3%}
+.lanes{margin-top:40px;grid-template-columns:1fr 1.22fr 1fr;gap:0 5.2%;grid-template-rows:auto;grid-auto-rows:minmax(75px,auto);row-gap:19px}
+.lane{display:grid;grid-template-rows:subgrid;grid-row:1/8;min-width:0}
+.lane-title{gap:9px;font-size:16px;font-weight:650;color:var(--accent);line-height:22px;margin-bottom:-6px}
+.lane-title:before{content:"";width:4px;height:16px;border-radius:2px;background:currentColor}
+.lane-title small{font-size:12px;color:var(--muted);font-weight:500;margin-left:auto}
+.left{--accent:var(--blue);--tint:#f2f6fc;--edge:#d2dfef}
+.core{--accent:var(--red);--tint:#fff6ef;--edge:#f1cdb7}
+.right{--accent:var(--teal);--tint:#eff8f6;--edge:#cde5e0}
+.starts,.stores{--accent:#39485b;--tint:#fff;--edge:#cdd4db}
+.node{gap:13px;min-width:0;position:relative;border:1px solid var(--edge);border-radius:11px;padding:13px 17px;text-align:left;background:var(--tint);line-height:1.4}
+.node:hover,.node:focus-visible{border-color:var(--accent);box-shadow:0 2px 10px #222e3910}
+.node:hover b{text-decoration:underline;text-underline-offset:4px}
+.node .symbol{flex:none;color:var(--accent);width:24px;height:24px}
+.node b,.node small{display:block;overflow-wrap:anywhere}
+.node b{font-size:17px;font-weight:650}
+.node small{color:#475567;font-size:14px;margin-top:5px;line-height:1.5}
+.step{color:var(--red);font-size:18px;line-height:1;font-weight:600;padding-right:13px;border-right:1px solid #edc9b2;align-self:stretch;display:flex;align-items:center}
+.starts .node{padding:14px;gap:11px}
+.starts b,.stores b{font-size:16px}
+.starts small,.stores small{font-size:13px}
+.core .node[data-id="select"]{background:#242930;color:white;border-color:#242930}
+.core [data-id="select"] small{color:#e4eaf0}
+.core [data-id="select"] .step{color:#ff9567;border-color:#606670}
+.right .node[data-id="retry"]{background:#fff9f4;--accent:var(--red);border:1px dashed #df835a}
+.stores{grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
+.stores .node{background:#f6f7f9;border:1px solid #e0e4e9}
+.store-title{margin:22px 0 12px;border-top:1px solid var(--line);padding-top:16px}
+.foot{margin-top:20px;color:#505d6d;font-size:13px;flex-wrap:wrap}
+.foot strong{font-weight:600;color:#242930}
+.example{display:flex;align-items:baseline;gap:14px;background:#fff;border:1px solid var(--line);border-radius:14px;margin-top:16px;padding:19px 25px;flex-wrap:wrap;font-size:15px}
+.example b{color:var(--red)}
+.example button{margin-left:auto;color:var(--red);font-weight:550}
+#all{margin-top:32px}
+#all>h2{font-size:25px;margin:36px 0 12px}
+article{border:1px solid var(--line);background:white;border-radius:14px;margin-bottom:15px;padding:24px 32px 26px;overflow-wrap:anywhere}
+article h3{font-size:22px;letter-spacing:-.3px;line-height:1.4}
+article .lead{color:#3e5065;font-size:16px;line-height:1.7;margin:9px 0 20px}
+.tag{font-size:13px;font-weight:600;letter-spacing:.04em;color:var(--red);margin-bottom:8px}
+.entry{border-top:1px solid #e7e9ed;display:grid;grid-template-columns:155px 1fr;gap:18px;padding:13px 0;line-height:1.75;font-size:15px}
+.entry dt{font-weight:600}
+.entry dd{color:#354254}
+.refs{border-top:1px solid var(--line);padding-top:14px;font-size:13px;gap:6px 14px}
+.refs+.refs{border:0;padding-top:9px}.refs .mono{color:#3d4b5b}.refs a{overflow-wrap:anywhere}
+.refs strong{color:var(--muted);font-weight:550}
+aside{border-left:3px solid #e48a57;padding:9px 14px;background:#fff6ef;margin:7px 0 19px;color:#723a1a;font-size:14px;line-height:1.7}
+dialog{width:min(800px,96vw);max-width:96vw;max-height:90dvh;padding:0;border:none;border-radius:16px;color:var(--ink);box-shadow:0 28px 100px #11203f31}
+dialog::backdrop{background:#121b2b73;backdrop-filter:blur(3px)}
+html:has(dialog[open]){overflow:hidden}
+dialog article{margin:0;padding-top:20px;border:none}
+.nav{background:white;padding:13px 28px;position:sticky;color:var(--muted);font-size:14px}
+.nav.top{top:0;border-bottom:1px solid var(--line)}
+.nav.end{bottom:0;border-top:1px solid var(--line)}
+.nav .dismiss{font-size:23px;line-height:34px;width:34px;border-radius:50%;background:var(--soft)}
+.nav button:disabled{opacity:.38;cursor:default}
+#up{display:block;margin:20px auto}
+@container (max-width:1082px){
+  #map{padding:24px}.node{padding:12px;gap:9px}.starts .node{padding:12px}
+  .node small,.starts small,.stores small{font-size:13px}.node b{font-size:16px}
+  .node .symbol{width:20px;height:20px}.step{padding-right:9px;font-size:16px}
+}
+@container (max-width:906px){
+  .lane-title small,.starts .symbol{display:none}.lanes{column-gap:4.5%}.node .symbol{width:18px;height:18px}
+  .node b{font-size:15px}.node small{font-size:12px}.step{font-size:14px;padding-right:7px}
+  #map{padding:20px}.brand svg{width:42px;height:42px}h1{font-size:26px}
+  .legends{gap:11px}.node{gap:8px;padding:10px}
+}
+@container (max-width:738px){
+  #edges,.legends,.stamp b,.toolbar>span{display:none}
+  #map{padding:18px 14px}.head,.lane,.lanes,.entry{display:block}.stamp{text-align:left;margin:10px 0 0}
+  .actions{gap:6px}.action{padding:8px 10px;font-size:13px}
+  .brand{gap:10px}h1{font-size:23px}.head p{font-size:13px}
+  .starts{grid-template-columns:1fr 1fr;gap:10px}.stores{grid-template-columns:1fr;gap:8px}
+  .node b{font-size:16px}.node small{font-size:13px}.node .symbol{width:21px;height:21px}
+  .lanes{margin:0;display:flex;flex-direction:column}.lane .node{width:100%;margin-top:9px}
+  .lane-title{margin:21px 0 10px}.core{order:-1}.core .node{margin-top:19px}
+  .core .node + .node:before{content:"↓";position:absolute;left:49%;top:-21px;font-size:14px;color:var(--red)}
+  .core .node:first-of-type{margin-top:0}.foot{gap:5px}
+  .example{padding:16px}
+}
+@media screen and (max-width:780px){
+  article,.nav{padding:16px}.entry{display:block}.example{gap:6px}.entry dt{margin-bottom:3px}.entry{font-size:15px}
+  .nav{padding-top:10px;padding-bottom:10px}.nav.end{gap:5px}
+  article h3{font-size:20px}dialog{max-height:94dvh}.toolbar{padding:10px 0}
+}
+@media screen and (max-width:940px){main{padding:0 12px 30px}}
+html.printing main{width:1222px;padding:0;max-width:none}
+@media print{
+  @page{size:A4 portrait;margin:9mm}
+  :root{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  main{padding:0;max-width:none}.toolbar,.example,dialog,#up{display:none!important}
+  #map{break-after:page}html.printing main{width:1222px;zoom:.58}#all{zoom:1.67}
+  #all[hidden]{display:block!important}#all>h2{break-after:avoid;font-size:18px;margin-top:14px}
+  article{break-inside:avoid;padding:12px 16px}article h3{font-size:17px}article .lead,.entry{font-size:12px}
+  .entry{grid-template-columns:118px 1fr;gap:8px;padding:8px 0}.refs,aside{font-size:11px}
+}
+</style>
+</head>
+<body>
+<main>
+<div class="toolbar">
+  <span>点开任意模块，查看实现、限制和对应源码。</span>
+  <div class="actions">
+    <button class="action" id="trace">看一次换源</button>
+    <button class="action" id="print">打印全篇</button>
+    <button class="action main" id="toggle" aria-expanded="false" aria-controls="all">展开全部说明</button>
+  </div>
+</div>
+<figure id="map" aria-labelledby="map-title">
+  <div class="head">
+    <div class="brand">
+      <svg viewBox="0 0 128 128" aria-hidden="true">
+        <path fill="#19191B" d="M3 43C4 30 14 21 29 21H72C94 21 111 17 126 7C121 28 105 38 82 41C59 44 47 57 47 79V95L24 116V43Z"/>
+        <path fill="#F45118" d="M60 116V81C60 64 68.5 55.5 86 52C100 49.2 111 46 120 40C116 55.5 106.5 63 89 66.5L80 68.3V82Q97 79 108 71C104.5 82 96 89 85 92.5Q81.96 93.47 78 97.32Z"/>
+      </svg>
+      <div><h1 id="map-title">TF 功能架构图</h1><p>按任务、免费资格和预算选择模型，额度耗尽时尝试其他可用来源。</p></div>
+    </div>
+    <div class="stamp"><b>Token 自由 · token-free-model</b><span class="mono">2026-12-15 · 2a9be88</span></div>
+  </div>
+  <div class="bar"><h2>管理与应用接入</h2>
+    <div class="legends">
+      <span><i style="color:#d45422"></i>请求主线</span><span><i style="color:#738599"></i>配置与调用</span>
+      <span><i style="color:#d45422;border-top-style:dashed"></i>允许重试时重新选路</span>
+    </div>
+  </div>
+  <div id="network">
+    <div class="starts" id="starts"></div>
+    <div class="lanes">
+      <section class="lane left" id="left"><h2 class="lane-title">渠道与模型<small>如何接入上游</small></h2></section>
+      <section class="lane core" id="core"><h2 class="lane-title">请求处理流程<small>Gateway.request</small></h2></section>
+      <section class="lane right" id="right"><h2 class="lane-title">运行规则<small>每一步受什么约束</small></h2></section>
+    </div>
+    <svg id="edges" aria-hidden="true"></svg>
+  </div>
+  <h2 class="store-title">配置与运行状态</h2>
+  <div class="stores" id="stores"></div>
+  <figcaption class="foot"><span><strong>换源示例</strong>　A 额度耗尽，B 接手成功　→　1 次产品请求 · 2 次上游尝试 · 1 次切换</span>
+  <span>无合格来源就返回错误，不自动转付费。</span></figcaption>
+</figure>
+<div class="example"><b>当前边界</b><span>本地计数无法证明平台余额。PageOn 已做本地验证，线上业务和账单仍待验收。</span><button id="limits">查看验证范围 →</button></div>
+<section id="all" hidden></section>
+<button id="up" class="action" hidden>回到总图 ↑</button>
+</main>
+<dialog aria-labelledby="detail-title">
+  <div class="nav top"><span id="position"></span><button class="dismiss" aria-label="关闭说明" autofocus>×</button></div>
+  <div id="detail"></div>
+  <div class="nav end"><button id="prev" class="action">← 上一项</button><button class="action" id="back">回到总图</button><button class="action" id="next">下一项 →</button></div>
+</dialog>
+<script>
+'use strict';
+// 每条能力按图中短标题、概要、问题、原理、细节、边界和项目相对路径组织。
+const sections = {
+  starts:'管理与应用接入', core:'一次请求的处理过程', left:'渠道与模型',
+  right:'运行规则', stores:'配置与运行状态', extra:'示例与验证范围'
+};
+const modules = {};
+function add(id, group, symbol, title, caption, question, lead, entries, note, refs) {
+  modules[id] = {id, group, symbol, title, caption, question, lead, entries, note, refs};
+}
+add('desk','starts','screen','macOS 桌面与 CLI','管理渠道、启动本机网关',
+'桌面和命令行各做什么？','桌面和命令行都能管理同一工作目录。两者都能独立启动网关，默认端口相同，一次只需开一个。',
+[
+ ['桌面如何启动','Go 和 MyGo 提供窗口，网页界面负责交互。桌面启动 Node.js 或 Bun 子进程运行 @bin/server.js --desktop@，通过标准输入输出交换配置和状态，应用调用则走本机 HTTP。退出桌面时关闭它启动的网关。'],
+ ['日常管理','免费渠道中增删或更换 Key、确认套餐、设置上限，单独同步或重试某个来源。模型目录看详情和历史实测，路由分组调整顺序，插件页管理授权。应用接入页复制地址、切换本机免密、查看最近请求。'],
+ ['CLI 命令','@tfm init@ 创建含随机网关 Key 的配置，保留已有文件。@tfm start@ 启动，@tfm status@ 查健康，@tfm offers@ 查活动，@tfm catalog@ 查候选，@tfm models@ 查已配置来源与额度。@tfm free-key@ 管确认记录，@tfm plugin@ 管插件。'],
+ ['界面与更新','支持浅色、深色、跟随系统和隐私说明。启动及每 30 分钟查 GitHub 正式版，每 4 秒查本机包，优先较高构建号，同号优先本机。可关闭自动下载。在线包核对签名，安装重启前等在途请求结束。@TFM_UPDATES_OFFLINE=1@ 只检查本机更新。']
+],'桌面只监听回环地址。安装版和项目目录可能使用不同的工作目录，需核对 TOKEN_FREE_MODEL_HOME。','desktop/main.go desktop/ui/index.html desktop/update_online.go desktop/update.go bin/server.js src/cli.js test/cli.test.js');
+
+add('http','starts','server','HTTP 服务','Node.js 进程或 Docker 部署',
+'多个应用怎样共用一个网关？','把 TF 单独运行起来，应用保存网关地址和访问凭据。模型渠道、授权和配额由服务端集中管理。',
+[
+ ['独立运行','Node.js 22.15+ 可从源码运行 @node bin/server.js start@。默认地址为 @http://127.0.0.1:3426/v1@。@GET /healthz@ 无需 Key，只检查进程状态。终止信号触发优雅关闭。'],
+ ['嵌入 HTTP','@startGatewayServer()@ 返回地址、网关、服务和 @shutdown()@。如需复用现有 HTTP 服务，可用 @createGatewayHandler@ 或 @createGatewayServer@，由调用方管理生命周期。'],
+ ['Docker Compose','@sh deploy/up.sh@ 构建并启动，首次生成网关密钥并检查鉴权。容器监听 3426，宿主默认只向回环地址映射。数据卷挂载到 @/home/node/.tfm@，完整配置目录可只读挂载。'],
+ ['网络与访问','本机桌面和支持代理的命令行可使用系统 HTTPS 代理，SDK 沿用宿主设置。服务器通过受控网络或 HTTPS 暴露接口，产品 Key 留在后端。']
+],'健康检查通过只说明服务在运行。目录只有 auto 等调用名时，可能还没有任何能回答的模型。','src/server.js src/http.js bin/server.js Dockerfile compose.yaml deploy/up.sh deploy/README.md test/http.test.js');
+
+add('connect','starts','link','Magpie 与 CC Switch','把客户端接到 TF 的 HTTP 接口',
+'怎样在客户端切换模型？','这两类集成都让外部应用调用 TF。给 TF 增加模型来源的供应商插件另有一套机制。',
+[
+ ['Magpie 导入','桌面生成不含真实密钥的导入链接。本机免密时优先导入分组，也可选 @token-free-model/auto@ 或完整 ID。需要鉴权时，在 Magpie 中填网关 Key 再拉目录。也可安装配套的 @token-free-model-plugin@，只连本机免密网关。'],
+ ['同步选项','本机免密且连接同一地址时，桌面把分组新增、改名和删除同步到 Magpie 可选列表，校验写入并可重试。Agent 若仍选着旧名字，需要重新选择。'],
+ ['CC Switch','一种用法是导入稳定别名，如 @tf-ccswitch-codex@，让桌面网关把下一条请求转到当前选择，每个应用互不影响。另一种是单独导入固定调用名，改名后需更新。公开占位值 @tf-cc@ 仅在直接本机免密时触发协议适配。'],
+ ['目标应用','Claude Code 和 Claude Desktop 走 Messages，Codex 和 Grok Build 走 Responses。OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、Copilot CLI、WorkBuddy 和 ZCode 走兼容聊天接口。']
+],'导入后还要在目标应用确认并启用。跟随的分组失效会提示重选，网关不会擅自改用 auto。','desktop/magpie_groups.go desktop/cc_switch.go desktop/cc_switch_link.go src/cc-switch.js plugins/token-free-model-plugin/index.mjs test/cc-switch-protocol.test.js');
+
+add('sdk','starts','code','Node.js SDK','在 Next.js 等后端进程内调用',
+'已有后端怎样直接用 TF？','在服务端创建并复用一个 Gateway 实例。应用自己管理登录、用户权限、文档和历史，无需再监听 TF 端口。',
+[
+ ['初始化','@createGateway()@ 加载工作目录，先刷新模型，再按配置定时更新。显式传 @createGateway(config, options)@ 时，由宿主提供配置、环境、网络请求函数、事件回调或共享预算。停止时调用 @gateway.close()@。'],
+ ['请求','@chatCompletions@、@responses@、@messages@ 返回转换后的结果。流式调用返回异步迭代器。@gateway.request(protocol, body, options)@ 可获得渠道、模型、尝试次数及媒体结果。视频后续用 @videoResult@。'],
+ ['身份与取消','服务端在第二个参数中固定 @productId@，提供可信 @clientId@、对话 @sessionId@ 以及取消信号 @signal@。每轮主动传入所需历史，浏览器无需接触上游凭据。'],
+ ['PageOn 示例','@createPageOnEditor@ 把编辑指令和历史交给 TF，PageOn 自己负责页面转换、保存及失败恢复。仓库还提供独立 HTTP 调用样例和可选的 Supabase 预算适配。']
+],'已有 Next.js 构建与本地页面转换记录。真实账号、线上编辑保存及平台账单仍待验收。','src/index.js src/gateway.js examples/node-app.js examples/pageon-next.js examples/pageon.js docs/pageon-next.md test/pageon-embedded.test.js');
+
+add('auth','core','','识别调用方','本机免密、网关 Key 或 SDK 身份',
+'网关怎样知道是谁发来的？','HTTP 层先辨别本机访问和网关密钥，SDK 则由后端直接传身份。身份决定能看到哪些模型、使用哪个产品预算和会话记录。',
+[
+ ['个人 HTTP','可使用 @Authorization: Bearer …@ 或 @X-Api-Key@。未设置网关 Key 的默认个人启动方式可直接本机访问。@tfm init@ 会生成密钥并关闭免密，桌面可仅本次开启。'],
+ ['回环免密','必须满足回环监听和直接本机访问条件。网页跨域、经过转发的请求不能靠免密访问。浏览器来源另按 @allowedOrigins@ 检查。SDK 提供的 HTTP 入口默认要求鉴权。'],
+ ['产品 HTTP','服务端把经校验的 Key 关联到产品，产品模式不能开免密。产品身份、名单、上游地址、密钥和回退设置都不能由请求体覆盖。'],
+ ['会话隔离','HTTP 使用已验证 Key 的摘要隔离，免密共用本机身份。SDK 用产品与调用者组合区分。缺少有效 HTTP Key 通常返回 401，产品身份或权限不符返回 403。']
+],'同机其他进程也可能消耗免密网关的额度。免密只决定谁可以访问网关，仍可能使用云端推理。','src/http.js src/server.js src/gateway.js test/local-access.test.js test/products.test.js');
+
+add('task','core','','解析六类任务','对话 · 生图 · 视频 · 语音合成 · 向量 · 重排',
+'一个地址能处理哪些任务？','接口路径决定任务，model 决定去哪里找模型。以下均为 POST，正文使用 JSON。看图回答属于对话，生成图片才走生图接口。',
+[
+ ['对话 · text','@/v1/chat/completions@ 传 @messages@，@/v1/responses@ 通常传 @input@，@/v1/messages@ 传消息及相关参数。可用能力取决于模型和协议。'],
+ ['生图 · image','@/v1/images/generations@ 传 @prompt@。支持的渠道可传参考图或尺寸。结果一般包含图片链接或 Base64。'],
+ ['视频 · video','@/v1/videos@ 传 @prompt@。可能直接返回结果，也可能返回任务号，之后按 @polling_url@ 查询。'],
+ ['语音 · audio','@/v1/audio/speech@ 传 @input@ 和渠道要求的音色等参数，返回音频字节或渠道支持的 JSON。这里支持文字转语音，未提供语音转写。'],
+ ['向量 · embedding','@/v1/embeddings@ 传文本或输入数组，得到可用于相似度检索的向量。实际建库和检索由应用处理。'],
+ ['重排 · rerank','@/v1/rerank@ 传 @query@ 和候选 @documents@，让模型重新评估相关性并返回排序结果。']
+],'后五类尚不接收 multipart 上传或流式请求。每类都需上游支持，重试仍限定在原任务类型。','src/http.js src/media.js src/protocols.js test/media-routing.test.js test/media-catalog.test.js');
+
+add('select','core','','筛出可用模型并排序','核对免费资格、产品名单、能力和会话偏好',
+'为什么目录里有模型，这次却没选它？','Gateway 先根据调用名确定范围，再检查是否免费、是否获准、能否完成任务。可选模型按规则排序，前面的来源未必每次都能发出请求。',
+[
+ ['确定范围','@auto@ 看全局自动名单或默认候选，@auto-local@ 只看本地。用途组、自定义组和直接点名各有规则。仅预览、仅指定调用的模型和任务型插件不会自动加入。'],
+ ['筛选任务','先匹配输出类型，再看聊天是否需要工具、图片输入或 JSON 输出。明确不支持的候选会被跳过。能力未知时仍可能选中，超长上下文没有统一的精确预检。'],
+ ['选择顺序','通常先看来源优先级，再保留配置顺序和模型顺序。可用时优先沿用会话成功来源。同一层候选中可优先选择同型号的独立额度组。不会向多个模型同时发送历史来比较答案。'],
+ ['按需补查','缺候选时查相关动态目录，再评估剩余来源。常规按需探查每渠道 30 秒内最多一次，并发共享结果，单个请求累计最多等 1.5 秒。产品动态目录满 60 秒另按需复核。'],
+ ['发送前再查','重试、等待、目录变化及共享预算预扣后，重新检查来源与资格，避免用已失效的授权。没有符合要求的模型就停止。']
+],'省略会话标识时按正常优先级选择。TF 不会分析问题难度、比较回答质量或自动选择即将到期的赠额。','src/gateway.js src/catalog.js src/modalities.js src/entitlements.js test/group-discovery.test.js test/routing-policy.test.js');
+
+add('quota','core','','检查并发与预扣次数','产品按受理请求计，上游按尝试计',
+'产品和上游怎样分别扣次数？','一条请求可能触发多次上游尝试。网关先检查整体负载，再按产品受理请求，选中具体来源后才占用该渠道的并发和次数。',
+[
+ ['产品层','配置产品后，每次受理扣一次产品预算，检查产品自身并发。已受理后即使失败或取消也可能计入。模型目录和用量查询不消耗推理预算。产品模式下的视频查询和下载各自计次。'],
+ ['上游层','按 @quotaGroup@ 共享同账号的次数与冷却。跳过已耗尽或正在冷却的候选不会发起尝试。发出前按配置预扣，失败或预扣后中断也可能消耗一次。多个产品可以共用该账号。'],
+ ['限制条件','@dailyRequests@、@monthlyRequests@、@totalRequests@、@expiresAt@ 可组合，先到的限制先停。日、月按配置时区重置，部分预设有自己的时区。计量单位是请求次数。'],
+ ['负载保护','全局并发默认 20，来源通常默认 2，具体预设可覆盖。还可设置产品并发、渠道 @requestsPerMinute@ 和总时限。产品忙或预算耗尽直接拒绝，单一来源忙可尝试其他合格来源。']
+],'本地扣次无法反映其他应用的消耗、实际 Token 费用或临时调价。要求零支出时还需在平台确认超额即停。','src/config.js src/quota.js src/product-usage.js src/shared-budget.js test/quota.test.js test/product-usage.test.js');
+
+add('send','core','','调用选中的来源','适配渠道参数，逐次发送同一任务',
+'同一套接口怎样兼容各家服务？','一般使用 OpenAI 兼容请求，特殊渠道由适配器改写发往该渠道的副本。下面这些专用功能有各自的输入限制。',
+[
+ ['翻译与看图','B 站 @bilibili/Index-Translate-35B-A3B@ 接受图文翻译，关闭思考，不执行工具。@moss/moss-vl-1.0@ 把一条用户消息中的文字和 1 至 5 个图片链接转成上游 Responses，单轮且不支持流式。两者都需点名。'],
+ ['文本处理','ScaleDown 走非流式对话。指定 @scaledown/summarize@ 做摘要，@extract@ 根据 JSON Schema 提取字段，@classify@ 按 questions 分类，@compress@ 用问题压缩上下文。四项都使用 scaledown/ 前缀。'],
+ ['生图','OpenRouter 改走 @/images@。硅基流动 Kolors 把 @size@、@n@ 映射到 @image_size@、@batch_size@，再把返回图片转回通用格式。Agnes 可处理参考图、尺寸和 Base64 选项。'],
+ ['视频','Agnes Flash 支持文生视频、首尾帧、参考图片或音频。当前适配限定 720P、4 至 12 秒，每次一个，最多 5 张参考图和 3 段音频。'],
+ ['语音','MiMo 可指定预置音色、设计音色或复刻已授权声音，把聊天结果中的音频转为字节。Rime 与 ElevenLabs 使用专用地址、请求头和字段。以上内置语音型号都要求指定调用。']
+],'识图、OCR、翻译、语音等能力取决于渠道、具体型号和免费状态。目录里的能力标签无法保证每个上游接受所有参数。','src/gateway.js src/bilibili.js src/moss.js src/scaledown.js src/agnes.js src/mimo.js src/speech-grants.js test/media-routing.test.js');
+
+add('result','core','','转换并返回结果','普通响应、聊天流、音频或视频任务号',
+'应用最后收到什么？','网关把模型回复转换回应用原先使用的格式。正常完成、流式中断和视频后台任务分别处理。',
+[
+ ['普通结果','检查上游响应结构。对话按原协议返回，兼容转换时可保留请求的调用名，实际模型看响应头。图片、向量、重排等校验结果格式，音频可以直接回传字节。'],
+ ['流式对话','先缓存前导事件，等到有效内容出现后再开始返回 SSE。此后断流只报告错误，不会拼接另一模型的回答。客户端断开或取消时中止上游并释放并发。'],
+ ['视频后续','任务号映射到原调用身份、账号、渠道与模型。用同一把 Key 请求 @GET /v1/videos/{id}@，需要时用 @GET /v1/videos/{id}/content@ 下载，可带 @index@。Agnes 完成后改从状态中的 url 获取。'],
+ ['完成和清理','成功后更新有效会话偏好，完成用量记录，释放并发。网关响应体读取默认上限 8 MiB，过大的视频下载也受限。未完成的流不会成为下一轮优先来源。']
+],'视频轮询不会把生成任务重新发给别家。任务映射仅存于当前实例，重启、换账号、超过 24 小时或容量淘汰都可能让任务号失效。','src/protocols.js src/sse.js src/http.js src/media.js src/route-outcome.js test/sse.test.js test/media-routing.test.js');
+
+add('offer','left','compass','免费渠道与密钥','筛选权益，配置来源或查找插件',
+'免费渠道页的数字代表什么？','它是寻找入口的活动目录。能看到活动、能配置渠道、能在当前账号上推理，是三个不同阶段。',
+[
+ ['活动快照','@config/offers.json@ 的 2026-12-15 快照收录 58 条权益。其中 34 条涉及 API，24 条只在原产品内使用。另有自带渠道。界面会拆开 Agnes 两站、过滤过期项，并注明暂不支持的任务。'],
+ ['怎么找','按平台、输出类型、零价或试用、接入方式筛选。能直接配置的项目给出申请 Key 和配置入口，其他项目说明需要插件、只供原产品使用或暂缺可验证接口。@tfm offers@ 可离线查快照。'],
+ ['怎么开','在桌面填密钥，必要时给账号 ID、模型名单和请求上限。保存后同步该渠道，支持更换、移除或单独重试。Kilo 和 B 站翻译可显式开启免上游 Key 模式。'],
+ ['怎么判断','能列在活动页只说明收录过。应依次看是否配置、核价是否通过、套餐是否确认、产品是否授权，以及本轮能否通过预算和能力检查。']
+],'活动数、平台数、接入数和当前可调用模型数不能互换。保存 Key 或刷新目录不会自动发一条测试对话。','config/offers.json src/offers.js src/free-directory.js desktop/providers.go desktop/ui/directory.js docs/free-directory.md test/free-directory.test.js');
+
+add('catalog','left','layers','模型发现与分类','同步目录，区分预览、启用和历史实测',
+'模型从哪里来，怎样看它能做什么？','网关把服务商目录和配置名单合在一起，按渠道及原始模型 ID 区分。相同型号从两个账号接入时可以有两个独立来源。',
+[
+ ['本地发现','CLI 和独立服务默认探测 Ollama 11434 和 LM Studio 1234。Ollama 查 tags、show，剔除云端标记和不支持生成的条目。LM Studio 选原生目录的 llm。桌面默认不扫端口，可显式填地址。'],
+ ['云端与插件','读取配置名单、上游模型目录、插件的供应商目录，并按各自价格规则验证。桌面还可预览未启用的公开来源。@PUBLIC_CATALOG=0@ 关闭未配置来源的公开查询。'],
+ ['分类与详情','结合声明的输入输出、任务和型号标识分类，资料不足保留未分类。可按厂商、名称、ID、类型和实测结果筛选，查看上下文、最大输出、工具、推理、量化、许可和厂商推断依据。'],
+ ['四种视图','@tfm catalog@ 查候选与诊断，@tfm models@ 查宿主配置，@GET /v1/models@ 查当前身份可见的聊天路由，其他任务加 @?type=image@ 等参数。本机历史文件按渠道、型号和输出类型匹配测试时间、耗时和原因。']
+],'未启用预览不能推理。历史实测只反映当时的状态，不改变路由或豁免本次核价。','src/catalog.js src/local.js src/model-details.js src/modalities.js src/gateway.js desktop/model_checks.go test/catalog.test.js test/modalities.test.js');
+
+add('price','left','check','官方价格核验','默认每 10 分钟复查，满 15 分钟失效',
+'什么情况下模型会自动停用？','云端来源需持续提供免费证据。TF 在启动、手动同步和定时刷新时检查，发出请求前再确认结果有效。',
+[
+ ['目录核价','一般通过上游目录获取价格或免费标记。OpenRouter 要求免费 ID 和全零价格，Kilo 还要求 @isFree@ 为真。插件需要明确的布尔免费标记，出现收费冲突即排除。'],
+ ['官网核价','B 站、MOSS、Dots、Cloudflare、ElevenLabs、Rime、ScaleDown、云知声有官网规则。Agnes 国际站和中国站分别用 Flash 体验价与账号模型目录取交集，检查 Free 或 Default 分组。'],
+ ['停用与恢复','发现转收费、下架、证据缺失、价格矛盾、活动到期或结果过期时排除相应型号。刷新失败停用受影响渠道，保留配置，重新核验成功才恢复。@noFeed@ 规则表示缺少可自动核验的依据。'],
+ ['定位原因','查看 @priceStatus@ 的核验时间、到期时间、渠道原因及 @disabled@ 型号列表。部分来源另有 @freeQuota@。查询目录或核价不会发送对话，也不计推理次数。']
+],'手填名单、赠额、曾经实测成功都无法替代当前价格证据。核价有时间间隔，TF 无法保证平台账单为零。','config/pricing.json config/official-pages.json config/agnes-prices.json src/pricing.js src/official-pages.js src/agnes-prices.js docs/pricing.md test/pricing.test.js');
+
+add('plan','left','wallet','账号套餐与余量','绑定当前密钥，按渠道核实或估算',
+'平台还剩多少额度，TF 能知道吗？','各渠道提供的信息不同。部分可查询，部分只能由用户确认。免费标价、账号余量和网关本地请求预算分别检查。',
+[
+ ['确认与撤销','Cloudflare、ElevenLabs、Rime、ScaleDown、云知声需先核实套餐并确认当前密钥。桌面可管理确认，命令行为 @tfm free-key 渠道ID confirm@ 或 @revoke@。换密钥或 Cloudflare 账号后重做。'],
+ ['ElevenLabs','同步时及语音发送前检查订阅和剩余字符，超长或查不到可用额度时拒绝。对同账号串行检查，成功取得二进制音频后再刷新。'],
+ ['Cloudflare','尝试读取当日 Neurons 用量，数据可能延迟或抽样。查不到时依赖已确认免费档的硬上限。收到 3036 后暂停，次日 UTC 零点起重新核验。'],
+ ['手工核实','Rime、ScaleDown、云知声缺少可用的余额查询，明确耗尽后要重新确认。Agnes 仅在接口缺少分组时可用当前密钥的人工确认补足，两站相互独立。']
+],'这些确认不能把收费模型变成免费模型。通用的跨平台余额汇总和按到期时间调度尚未实现。','src/free-keys.js src/free-plans.js config/providers.json docs/pricing.md test/free-plan-keys.test.js test/free-quotas.test.js');
+
+add('source','left','cloud','直连本地与云端模型','本地服务、内置渠道与自定义 API',
+'目前有哪些来源能接入？','以下是仓库提供的接入方式。各渠道需要满足价格、授权、账号和任务要求，实际可用集合随配置与核验结果变化。',
+[
+ ['本地推理','@OLLAMA_BASE_URL@、@LMSTUDIO_BASE_URL@ 或自定义 @LOCAL_BASE_URL@。兼容服务需支持模型目录和对话接口，可用 @LOCAL_API_KEY@。本地推理与模型下载、部署由外部服务负责。'],
+ ['云端预设','OpenRouter、Kilo、NVIDIA Build，以及 Agnes 国际站和中国站。Agnes 各站限定 5 款 Flash 候选，含 1 个文本、3 个图片和 1 个视频型号。NVIDIA 预设定位为内部测试评估。'],
+ ['内置精选','Fortytwo、七牛云、Cloudflare Workers AI、面壁智能、小红书 Dots、云知声 U Plan、硅基流动零价包含可自动选择的候选。B 站、MOSS、ScaleDown、MiMo、Rime 和 ElevenLabs 的预设型号只接受指定调用。'],
+ ['部分专用型号','面壁 MiniCPM-OCR-Jev、云知声 u2-med 和 u2-radimed、硅基零价的 Xing4.1-Preview、Hunyuan-MT-7B、PaddleOCR-VL-1.5 标为 @directOnly@，不进入自动分组。'],
+ ['名单与预算','火山方舟、Groq、Gemini、硅基流动代金券、魔搭和自定义兼容试用需型号、Key 和预算等条件。通过核价后可按配置自动路由。硅基流动零价与代金券入口分开。'],
+ ['账号赠额','百炼、腾讯云 TokenHub、电信星辰、蚂蚁百灵、优刻得星图和 VLM Run 填写赠额覆盖的文本型号及预算，只允许指定调用。']
+],'自动范围只包含已启用且满足要求的型号。不同渠道可能提供同名模型，指定来源请用 渠道ID/模型ID。','config/providers.json src/presets.js src/free-sources.js src/channel-presets.js .env.example docs/free-directory.md test/presets.test.js');
+
+add('plugin','left','plug','供应商插件','搜索、安装、授权和独立进程调用',
+'TF 自己能运行哪些插件？','TF 可独立管理插件，无需启动 Magpie。安装范围包括供应商、Agent、页面、工具和中间件，当前能执行的是兼容的 OpenCode 1.x 供应商插件。',
+[
+ ['发现与安装','从 Magpie 社区、第三方 GitHub 索引及 npm 搜索，离线可查内置索引。免费或试用只是关键词。@tfm plugin search@ 查找，@resolve@ 确认版本，@install@ 锁定 npm 精确版本或 GitHub 完整提交。'],
+ ['管理与登录','@inspect@ 加载检查，@add@ 建来源，@login@ 授权，@enable@ 启用，@usage@ 查看插件支持的额度。@list@ 和 @sources@ 分别看包与来源。停用保留授权，退出删除本地登录和已存 Key，卸载包可保留配置。'],
+ ['已配入口','WorkBuddy 与 WorkBuddy AI 共用包、分别授权，默认浏览器 OAuth，可选 Key。另有 Cline。其他插件可按其支持选择本机登录、OAuth、Key 或匿名。Amazon Quick 示例即使授权成功也可能没有免费标记。'],
+ ['运行方式','每来源使用独立子进程和账号目录，支持部分 config、provider.models、auth.loader、chat.headers、授权和用量钩子。强制 @free_only@，免费标记和价格不冲突才可发送。支持兼容媒体接口时可按任务接入。'],
+ ['任务模式','普通 @chat@ 来源可参与路由。可能产生外部操作的 @task@ 仅个人模式显式点名，单并发且不换源。仅 OpenCode 2.x 的包、完整 Magpie UI 和远程桌面能力尚不支持。']
+],'安装时关闭 npm 生命周期脚本，但检查与运行会执行第三方代码。子进程有运行账号的文件和网络权限，只应加载可信版本。','docs/plugins.md src/plugin-catalog.js src/plugin-packages.js src/plugin-settings.js src/plugin-host.js src/plugin-worker.js src/plugin-adapter.js src/plugin-cli.js test/plugin.test.js');
+
+add('product','right','shield','产品权限与免费权益','分组限制入口，模型名单限制实际去向',
+'只给产品开一个分组，是否就不会发到组外？','自定义组本身允许向组外寻找替代模型。要把某产品的请求限制在 A、B 两个来源，须把 A、B 的完整模型 ID 写入这个产品的名单。',
+[
+ ['识别产品','@server.products@ 分别定义产品模型、请求上限和并发。HTTP 从环境变量取得每个产品独立的访问 Key，缺失或重复会拒绝启动。SDK 从受信后端参数获取 @productId@。'],
+ ['入口与去向','@server.keyGroups@ 控制可选组，@auto@ 指向首个授权组，此时不允许直调。@products.*.models@ 逐一列出真实模型，不支持通配符。目录、重试、会话、插件、视频查询与下载都受限制。'],
+ ['权益证据','每个账号的 @entitlements@ 按原始型号记录零价 zero、周期赠额 periodic、试用 trial 或未知 unknown。需有账号、核实时间、证据、产品用途及 @hardStop@。试用必须标到期时间。未知、仅个人、缺证或已过期时不能用于产品。'],
+ ['调用前复查','仍需核价，动态目录达到 60 秒时按需刷新。鉴权失效或复查失败会排除来源。产品模式禁止在线替换渠道，变更账号或权限后应重新核实并重启或重建实例。']
+],'如果 A、B 都不可用，即使另有免费 C，也不能把该产品的推理请求发给 C。账号用途及超额即停的真实情况需要部署者向平台核实。','src/config.js src/entitlements.js src/gateway.js examples/products.config.json docs/server-plan.md test/entitlements.test.js test/products.test.js');
+
+add('protocol','right','braces','聊天协议与工具调用','Chat · Responses · Messages',
+'不同客户端的消息如何互通？','TF 把三种聊天请求的公共部分转成一份内部聊天请求。普通上游走 Chat Completions，特殊适配器可再转换。回复按原协议还原。',
+[
+ ['保留的信息','规范化系统指令、消息角色、文本和图片、函数工具定义、参数、调用与结果配对、输出格式等。支持普通 JSON 和聊天事件流。工具真正执行及返回结果由调用方负责。'],
+ ['客户端差异','在 CC Switch 适配中，Codex 可转换普通函数与命名空间函数。Claude Code 保留普通工具调用。托管工具、内置网页搜索、扩展思考等功能无法全部跨协议复用。'],
+ ['历史与隐私','不靠 @previous_response_id@ 找回对话。带有签名或加密的供应商专属历史不能用于自动换源，需按支持情况指定原模型。消息不完整或协议不支持的参数可能被拒绝。'],
+ ['边界','@/v1/messages/count_tokens@ 返回 501。HTTP 请求体默认上限 2 MiB。非 JSON 请求被拒绝。上游声称支持某种模态，不等于通用聊天入口已支持该类文件上传。']
+],'协议适配只覆盖已实现的字段与行为。图片输入、工具及 JSON 输出最终还取决于选中的模型。','src/protocols.js src/http.js src/sse.js test/protocols.test.js test/cc-switch-protocol.test.js');
+
+add('groups','right','branch','auto、auto-local、分组与直调','按用途选模型，自定义组可跨组',
+'在应用里填写哪个模型名？','想自动选择就填 auto，只让网关选择本机来源就填 auto-local，必须锁定一个型号就填完整的渠道与模型 ID。',
+[
+ ['全局','@auto@ 按当前任务选模型。@auto-local@ 再限定来源为本地。两者可由全局 @auto@ 列表限制。默认大致顺序为本地、Agnes、OpenRouter、其他精选渠道、Kilo、社区聊天插件、预算来源、NVIDIA。'],
+ ['用途分组','@group/chat@ 日常对话、@group/code@ 编程、@group/reasoning@ 推理、@group/image@ 生图、@group/vision@ 识图。模型变化后自动重算成员。编程和推理也会参考名称标记，只在同用途范围尝试。'],
+ ['我的分组','桌面能新建、复制、改名、增删成员、排序或删除。先按本组顺序，再找其他自定义组，最后找未分组模型，组外按来源优先级。跨范围前可刷新相关目录。复制内置组只是保存当时成员。'],
+ ['指定调用','@渠道ID/模型ID@ 固定模型，不自动换源。@directOnly@ 型号只能点名。已有自定义组与内置组重名时保留自定义调用名，内置改用如 @group/builtin/code@。']
+],'即使从「仅限本地」复制出的自定义组也可能转到云端。需要强制本地时使用 auto-local，并检查本机推理服务是否会向外转发。','src/builtin-groups.js src/groups.js src/presets.js desktop/groups.go docs/routing-plan.md test/builtin-groups.test.js test/groups.test.js');
+
+add('affinity','right','repeat','会话保持','优先沿用上次成功来源，历史由应用传',
+'上一轮切到了 B，A 恢复后还会切回来吗？','只要 B 仍符合条件，同一会话就优先用 B。新会话会按配置的优先顺序重新选择。',
+[
+ ['识别会话','HTTP 传 @X-TFM-Session-Id@，SDK 传 @sessionId@ 和 @clientId@。同一调用身份下还按实际路由与任务区分。免密共享本机身份，应为不同会话提供不同随机 ID。'],
+ ['三种选项','@routing.affinity@ 默认 @session@ 沿用上次成功来源。@turn@ 只在回传工具结果等同一轮情形优先沿用，下一次用户发言重选。@off@ 每次重选。没有标识时不猜测上下文。'],
+ ['确认成功','对话要正常完成且有非空正文，或工具调用的名称、ID、参数等有效。拒绝、截断、取消、断流及较旧的并发请求不会覆盖新成功记录。指定模型不会改写自动选路的偏好。'],
+ ['过期与隔离','默认成功后续期 60 分钟，最多保留 4096 条，重启清空。组成员或顺序变更可触发重新选择。多实例须让同一会话回到同一实例才能稳定沿用偏好。']
+],'TF 记住的是选路偏好。每轮历史、工具结果、原稿以及超长上下文的处理都由调用方负责。','src/affinity.js src/route-outcome.js src/config.js docs/routing-plan.md test/affinity.test.js test/routing-policy.test.js');
+
+add('retry','right','rotate','失败与换源','耗尽跳过同额度组，输出后不重发',
+'一次请求什么时候可以再试？','只有允许自动选择且错误可重试时，才会在剩余时限内尝试其他合格来源。参数错误、策略拒绝、用户取消或固定模型失败不会触发跨模型重发。',
+[
+ ['短等还是换源','优先来源短时繁忙等情况默认累计最多等 1.2 秒。明确给出很短 @Retry-After@ 的会话限流最多原地再发一次。额度耗尽或较长限流跳过整个 @quotaGroup@。'],
+ ['冷却','按错误类型冷却模型或额度组，参考服务商的重试时间。没有重置提示且连续额度耗尽时逐步延长，最长 1 小时。恢复后可服务新的请求。'],
+ ['次数与超时','默认普通失败上限 3。带会话 ID 时默认最多实际发送 2 次，含额度拒绝。@routing.maxTotalAttempts@ 可统一限制。默认总时限 180 秒、单次尝试 60 秒、等待流式首内容 30 秒，均可配置。'],
+ ['停止条件','已开始向调用方流式输出时只报告中断。超出上限、无合格来源或没有可切换的同类任务时返回错误。有剩余模型也可能因为重试次数用完而停止。']
+],'重发会把同一份输入和所带历史交给另一个来源。限制数据去向应使用产品名单、固定型号或明确的本地范围。','src/gateway.js src/errors.js src/config.js docs/routing-plan.md test/rotation.test.js test/routing-policy.test.js test/sse.test.js');
+
+add('usage','right','bars','用量与故障定位','查看实际模型、尝试次数和失败分类',
+'怎样查这一次走了谁，为什么失败？','调用方看响应头，产品后端看自己的用量，维护者可以从请求事件串起多次尝试。',
+[
+ ['看单次请求','成功推理响应头有 @X-Gateway-Request-Id@、@X-Gateway-Provider@、@X-Gateway-Model@ 和 @X-Gateway-Attempts@。部分失败响应也会带尝试次数或 @Retry-After@。'],
+ ['看产品用量','产品 Key 访问 @GET /v1/usage@，只返回自身 requests、attempts、switches、成功、失败、拒绝、当前并发、预算及失败分类。拒绝计数侧重产品预算和并发，不包括前置鉴权与参数错误。'],
+ ['看事件','可设 @GATEWAY_LOG_REQUESTS=1@ 或提供 @onEvent@。按 requestID 关联尝试、跳过额度组、失败、完成等事件。上游提供时记录输入、输出、缓存读取及写入等用量。未报告值为未知。'],
+ ['常见结果','401 查访问凭据，403 查身份、授权和权益，404 查型号或分组。429 区分并发、产品预算、上游耗尽或繁忙。503 可能没有合格模型、上游均失败或共享预算无法确认。总超时可返回 504。']
+],'同一模型原地再试增加尝试数，只有渠道或型号变化才增加切换数。目前还没有每个候选被跳过的完整解释报表。','src/http.js src/product-usage.js src/route-outcome.js src/gateway.js bin/server.js test/product-usage.test.js');
+
+add('workspace','stores','folder','工作目录 · .tfm/','密钥、渠道、分组、插件授权和实测记录',
+'改了配置却没生效，先查哪里？','先看是否使用同一工作目录，再检查配置优先级。桌面、CLI、独立服务和不传配置的 SDK 默认共用工作目录，机器之间不会同步。',
+[
+ ['目录','@TOKEN_FREE_MODEL_HOME@ 指向包含 .tfm 的工作目录。项目 dist 内的 Mac 应用用项目根目录。安装后默认用 @~/Library/Application Support/token-free-model/@。兼容原有旧目录与旧变量。'],
+ ['配置优先级','进程环境优先于 @.tfm/.env@，缺少它才读取根目录 @.env@。完整网关配置按 @--config@、@GATEWAY_CONFIG@、@.tfm/config.json@ 依次选取，接管来源、分组和路由。显式 SDK 配置由调用者提供。'],
+ ['工作区文件','@providers.local.json@ 存渠道，@free-keys.local.json@ 存免费确认，@kilo.local.json@ 存启用状态，@groups.local.json@ 存自定义组，@cc-switch.local.json@ 存应用选择，@model-checks.local.json@ 存历史实测。'],
+ ['插件和凭据','@plugins.local.json@ 存插件来源与手填密钥，@plugins/@ 存包及各账号授权。手填密钥、部分授权为本地明文，文件权限不能取代加密。分享配置时保留环境变量名，别复制真实密钥。'],
+ ['何时生效','桌面保存时可更新本机网关相关来源，保持端口与其他在途请求。独立进程需重启，SDK 实例需重建。完整 JSON 模式下分组等由文件管理，桌面不能覆盖。']
+],'使用 auto-local 限制推理去向后，公开目录、插件发现、桌面更新仍可能独立联网。需分别检查这些设置。','src/workspace.js src/desktop-settings.js src/data-directory.js desktop/settings.go README.md PRIVACY.md test/workspace.test.js');
+
+add('store','stores','db','计数 · SQLite 或共享数据库','单机共享次数，多实例可接预算适配器',
+'多进程会不会重复花同一份预算？','是否共享取决于计数存储。单机可共用 SQLite，多实例 SDK 需要接入共同的预算存储。',
+[
+ ['本地默认','同工作目录的 CLI、桌面、独立服务和无参数 SDK 默认使用 @.tfm/quotas.sqlite@。产品用量按产品名记录。轮换 Key 并重启可保留原计数，改产品名会单独计数。'],
+ ['显式 SDK','@createGateway(config)@ 默认内存计数，重建实例会丢失。单机可指定 @quotaFile@，多实例可传 @sharedBudget@。'],
+ ['共享扣减','适配器用 @reserve@ 和 @release@ 管产品请求、产品并发与上游额度组次数。按请求 ID 和时限管理并发占用。无法确认共享预算时返回 503，不改用本机次数继续发送。'],
+ ['Supabase 样例','仓库提供 JavaScript 适配器和 SQL，可复用后端已有数据库。共享存储处理预算，当前实例仍负责详细统计、会话和视频任务。线上 Supabase 尚待实际环境验证。']
+],'共享预算不等于跨实例统一调度。各实例的上游并发、冷却和详细报表目前仍要分别考虑。','src/quota.js src/shared-budget.js src/product-usage.js examples/supabase-budget.js examples/supabase-budget.sql test/shared-budget.test.js test/supabase-budget.test.js');
+
+add('memory','stores','clock','进程内状态 · 重启清空','会话偏好、冷却、动态目录和视频任务映射',
+'哪些状态重启后需要重新建立？','配置和已持久化的预算可以继续使用，运行中的路由偏好、定时器和临时任务索引仅属于当前进程。',
+[
+ ['短期状态','当前模型列表、价格结果、目录刷新、并发占用、每分钟请求记录和冷却计时由网关维护。重新启动会重新读取配置并刷新目录。'],
+ ['会话','保存会话摘要、成功来源、顺序和有效期等选路信息。网关不提供聊天历史存取服务。切到另一进程可能重新从首选模型开始。'],
+ ['视频','最多保留 4096 条映射，单条最长 24 小时。映射会校验调用者、原渠道、账号及模型。视频结果不作为永久文件库保存在网关。'],
+ ['数据去向','实际请求可能包含文字、图片链接、代码、工具及历史，失败时可能有多家上游收到。目录同步无需发送对话。插件和本地代理另有自己的网络行为。']
+],'网关重启后，视频任务可能仍在原平台执行，但原网关任务号已经无法继续查询。','src/gateway.js src/affinity.js src/media.js PRIVACY.md test/affinity.test.js test/media-routing.test.js');
+
+add('trace','extra','','一次换源示例','','A 的免费额度用完后，B 怎么接手？','示例假设同一产品只获准使用 A、B 两个独立账号中的聊天模型，二者都已核价。应用使用 auto，带有会话 ID 和完整历史。',
+[
+ ['01　受理','网关根据产品 Key 确认身份。两边都符合当前任务与权限，优先选 A。本轮受理后，产品请求计数加 1。'],
+ ['02　A 拒绝','发送前按上游预算预扣一次。A 在输出任何内容前明确回复额度耗尽。TF 冷却 A 所属额度组，本次不再尝试共用该额度的来源。'],
+ ['03　B 接手','还有一次发送机会。再次确认 B 的价格、名单、权益、能力与并发，预扣 B 的一次尝试，发送同一份规范化请求。未获授权的免费 C 不会收到这份推理请求。'],
+ ['04　完成','B 正常返回完整回答，响应头显示 B 和 2 次尝试。产品统计为 1 次请求、2 次尝试、1 次切换和 1 次成功。A 的失败单独进入尝试失败分类。'],
+ ['05　下一轮','同一会话优先用 B，即使 A 已恢复。应用仍需提供历史。如果 A 在发出前就被本地预算跳过，则只有 B 发生 1 次实际尝试，没有发生两次发送之间的切换。']
+],'若 A 已向应用输出了正文，之后断流，TF 只会报告中断。若点名 A 或没有获准的 B，也不会按此例自动切换。','test/products.test.js test/product-usage.test.js test/rotation.test.js test/affinity.test.js');
+
+add('limits','extra','','验证范围','','哪些已实现，哪些还不能当成现成能力？','本图按 2026 年 12 月 15 日仓库版本 2a9be88 梳理，展示实现和默认预设，不反映某台机器的账号、密钥、余额或在线状态。',
+[
+ ['已有实现','桌面、CLI、HTTP 和 SDK 共用模型发现、免费筛选、路由与切换。产品可独立授权、限并发、计预算、查用量。支持六类任务，具体型号必须能完成该任务。'],
+ ['部分支持','插件运行限兼容供应商。协议覆盖常用字段，非聊天接口以 JSON 请求为主。少数渠道有平台用量读取，其他渠道依赖人工核实和本地计数。'],
+ ['已有示例','仓库记录了 Next.js 构建与 PageOn 本地转换验证。编辑保存、用户权限、失败恢复、真实平台账单、线上共享数据库和每个插件版本的真实登录仍需单独验证。'],
+ ['仍在计划','全渠道余额与变动提醒、临期额度优先、完整切换原因、精确长上下文检查、跨实例会话与冷却、统一报表、通用媒体上传、非聊天流式、更多插件类型和无中断产品 Key 轮换。']
+],'当前功能边界以对应代码与测试为准。图中的换源数字是说明计数规则的示例，不是线上用量。','docs/roadmap.md docs/server-plan.md docs/magpie-compatibility.md docs/pageon-next.md test/pageon-embedded.test.js');
+
+
+// 小图标和箭头使用内联路径，离线打开无需网络资源。
+const icons = {
+  screen:'M2 4h20v13H2z M12 17v4 M7 21h10 M6 8l3 2-3 2 M12 12h4',
+  server:'M3 3h18v7H3z M3 14h18v7H3z M6.5 6h.1 M6.5 17.5h.1 M11 6h6 M11 17.5h6',
+  link:'M10 13a5 5 0 0 0 7.5.6l3-3a5 5 0 0 0-7-7l-1.8 1.8 M14 11a5 5 0 0 0-7.5-.6l-3 3a5 5 0 0 0 7 7l1.8-1.8',
+  code:'M7 6l-6 6 6 6 M17 6l6 6-6 6 M14 3l-4 18',
+  compass:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z M16 8l-2.5 5.5L8 16l2.5-5.5Z',
+  layers:'M12 2 1 8l11 6 11-6Z M2 12l10 5.5L22 12 M2 16.5 12 22l10-5.5',
+  check:'M21 12v8H3V4h11 M8 11l4 4L22 4',
+  wallet:'M20 8V5H5a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h16V8H5a3 3 0 0 1-3-1 M21 12h-6v4h6',
+  cloud:'M7 19a5 5 0 0 1-1-10A7 7 0 0 1 19.5 10 4.6 4.6 0 0 1 18 19Z',
+  plug:'M7 10h10v3a5 5 0 0 1-10 0Z M5 10h14 M9 3v7 M15 3v7 M12 18v4',
+  shield:'M12 2 3.5 5v6c0 5.5 3.5 8.5 8.5 11 5-2.5 8.5-5.5 8.5-11V5Z M8 12l3 3 5-6',
+  braces:'M9 3H7a2 2 0 0 0-2 2v4q0 3-3 3 3 0 3 3v4a2 2 0 0 0 2 2h2 M15 3h2a2 2 0 0 1 2 2v4q0 3 3 3-3 0-3 3v4a2 2 0 0 1-2 2h-2',
+  branch:'M4 20v-6q0-6 6-6h10 M16 4l4 4-4 4 M6 10l4 7h10 M16 14l4 3-4 3',
+  repeat:'M3 10V8q0-3 3-3h14l-3-3 M20 5l-3 3 M21 14v2q0 3-3 3H4l3 3 M4 19l3-3',
+  rotate:'M3 4v6h6 M3 10a9 9 0 1 1 .3 5',
+  bars:'M3 3v18h18 M8 16v-5 M13 16V5 M18 16V8',
+  folder:'M2 5h7l2 3h11v12H2z M2 11h20',
+  db:'M3 6a9 3.5 0 0 0 18 0 9 3.5 0 0 0-18 0Z M3 6v12a9 3.5 0 0 0 18 0V6 M3 12a9 3.5 0 0 0 18 0',
+  clock:'M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0Z M12 6v6l4 2'
+};
+const el = id => document.getElementById(id);
+const ordered = Object.values(modules);
+const groupItems = group => ordered.filter(m=>m.group === group);
+const rich = s => s.replace(/@([^@]+)@/g,'<code>$1</code>');
+const label = m => sections[m.group] + '　/　' + m.title;
+const dlg = document.querySelector('dialog');
+const nodeFor = id => document.querySelector('[data-id="'+id+'"]');
+const entrypoints = {
+  desk:'gatewayCommand · main · loadWorkspace',
+  http:'startGatewayServer · createGatewayServer · createGatewayHandler',
+  connect:'magpieImportURL · syncMagpieGroups · ccSwitchImportURL',
+  sdk:'createGateway · Gateway.request · Gateway.call',
+  auth:'directLocal · tokenOf · Gateway.#identity',
+  task:'normalizeRequest · mediaRequest · operationPath',
+  select:'Gateway.#selection · Gateway.#permitted · Gateway.#discoverRoute',
+  quota:'ProductUsage.begin · Gateway.acquire · QuotaStore.reserve',
+  send:'Gateway.request · PluginHost.request',
+  result:'convertResponse · convertStream · Gateway.videoResult',
+  offer:'freeDirectory · configureFreeKey · loadProviderChange',
+  catalog:'Gateway.refreshModels · discoverModels · classifyModel · modelDetail',
+  price:'pricePolicy · recordPrices · priceBlock',
+  plan:'syncFreeQuota · freePlan · suspendFreeKey',
+  source:'defaultConfig · discoverLocalModels · agnesProvider',
+  plugin:'pluginCommand · createPluginController · PluginHost.start · openAdapter',
+  product:'normalizeProducts · isVerified · isEntitled',
+  protocol:'normalizeChat · normalizeResponses · normalizeMessages',
+  groups:'Gateway.#builtins · matchesBuiltinGroup · groupOrder',
+  affinity:'SessionRoutes.begin · RouteOutcome.complete',
+  retry:'upstreamError · Gateway.coolDown · Gateway.finishStream',
+  usage:'ProductUsage.snapshot · Gateway.emit · reportedUsage',
+  workspace:'workspaceDirectory · loadWorkspace · workspacePresets',
+  store:'QuotaStore.record · SharedReservation.begin · createSupabaseBudget',
+  memory:'SessionRoutes.clear · VideoJobs.lookup · Gateway.close'
+};
+function article(m, selected=false) {
+  const symbols=entrypoints[m.id];
+  const anchor=symbols?'<div class="refs"><strong>代码入口</strong><span class="mono">'+symbols+'</span></div>':'';
+  const rows = m.entries.map(([k,v])=>'<div class="entry"><dt>'+k+'</dt><dd>'+rich(v)+'</dd></div>').join('');
+  const links = m.refs.split(' ').map(path => '<a target="_blank" rel="noopener" href="../'+path+'">'+path+'</a>').join('');
+  return '<article><div class="tag">'+label(m)+'</div><h3'+(selected?' id="detail-title"':'')+'>'+m.question+
+    '</h3><p class="lead">'+m.lead+'</p><dl>'+rows+'</dl><aside>'+m.note+'</aside>'+anchor+'<div class="refs"><strong>项目文件</strong>'+links+'</div></article>';
+}
+for (const [group,name] of Object.entries(sections)) {
+  const items=groupItems(group);
+  el('all').insertAdjacentHTML('beforeend','<h2>'+name+'</h2>'+items.map(m=>article(m)).join(''));
+  if (group==='extra') continue;
+  items.forEach((m,i)=>{
+    const b=document.createElement('button');
+    b.type='button';
+    b.className='node';
+    b.dataset.id=m.id;
+    b.setAttribute('aria-haspopup','dialog');
+    const symbol = group==='core' ? '<span class="step">0'+(i+1)+'</span>' :
+      '<svg class="symbol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[m.symbol]+'"/></svg>';
+    b.innerHTML=symbol+'<span><b>'+m.title+'</b><small>'+m.caption+'</small></span>';
+    b.onclick=()=>show(m.id);
+    el(group).append(b);
+  });
+}
+let current=0;
+function show(id) {
+  const m=modules[id];
+  if (!m) return;
+  current=ordered.indexOf(m);
+  el('detail').innerHTML=article(m,true);
+  el('position').textContent='功能说明　'+(current+1)+' / '+ordered.length;
+  el('prev').disabled=current===0;
+  el('next').disabled=current===ordered.length-1;
+  if (!dlg.open) dlg.showModal();
+  dlg.scrollTop=0;
+}
+el('trace').onclick=()=>show('trace');
+el('limits').onclick=()=>show('limits');
+el('next').onclick=()=>show(ordered[current+1]?.id);
+el('prev').onclick=()=>show(ordered[current-1]?.id);
+el('back').onclick=document.querySelector('.dismiss').onclick=()=>dlg.close();
+dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close()});
+el('toggle').onclick=()=>{
+  const opening=el('all').hidden;
+  el('all').hidden=el('up').hidden=!opening;
+  el('toggle').setAttribute('aria-expanded',String(opening));
+  el('toggle').textContent=opening?'收起全部说明':'展开全部说明';
+  if(opening)el('all').scrollIntoView();
+};
+el('up').onclick=()=>el('toggle').focus();
+el('print').onclick=()=>window.print();
+
+// 连线端点来自节点实测位置，字体或窗口变化后重新排线。
+function draw(){
+  const svg=el('edges');
+  if(!svg.clientWidth) return;
+  const bounds=el('network').getBoundingClientRect();
+  svg.setAttribute('viewBox','0 0 '+bounds.width+' '+bounds.height);
+  const pos=(id,x=.5,y=.5)=>{
+    const b=nodeFor(id).getBoundingClientRect();
+    return [b.left-bounds.left+b.width*x,b.top-bounds.top+b.height*y];
+  };
+  const colors={flow:'#d45422',normal:'#8191a3'};
+  let out='<defs>'+Object.entries(colors).map(([key,c])=>
+    '<marker id="'+key+'" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="8" refX="6.5" refY="4" orient="auto"><path d="M0 0L7 4L0 8Z" fill="'+c+'"/></marker>').join('')+'</defs>';
+  function path(points,kind='normal',dashed=false){
+    out+='<path d="M'+points.join(' L')+'" fill="none" stroke="'+colors[kind]+'" stroke-width="'+(kind==='flow'?2:1.45)+'" stroke-linejoin="round" marker-end="url(#'+kind+')" '+(dashed?'stroke-dasharray="5 4"':'')+'/>';
+  }
+  const down=(a,b,k)=>path([pos(a,.5,1),pos(b,.5,0)],k);
+  const across=(a,b,dir=1,y=.5,k)=>path([pos(a,dir,y),pos(b,1-dir,y)],k);
+  function bridge(a,b,ratio,kind){
+    const from=pos(a,.5,1),to=pos(b,ratio,0),y=from[1]+17;
+    path([from,[from[0],y],[to[0],y],to],kind);
+  }
+  across('desk','http');
+  across('connect','http',0);
+  bridge('desk','offer',.53);
+  bridge('http','auth',.59,'flow');
+  bridge('sdk','auth',.59,'flow');
+  const steps=groupItems('core');
+  steps.slice(1).forEach((v,i)=>down(steps[i].id,v.id,'flow'));
+  down('offer','catalog');
+  down('catalog','price');
+  path([pos('plan',.5,0),pos('price',.5,1)]);
+  across('price','select');
+  across('product','auth',0);
+  across('protocol','task',0);
+  across('groups','select',0,.33);
+  const hint=pos('affinity',0),target=pos('select',1,.53);
+  const elbow=target[0]+(hint[0]-target[0])*.69;
+  path([hint,[elbow,hint[1]],[elbow,target[1]],target]);
+  across('send','source',0);
+  const p=pos('send',0),q=pos('plugin',1),x=(p[0]+q[0])/2;
+  path([p,[x,p[1]],[x,q[1]],q]);
+  across('send','retry',1,.69);
+  const start=pos('retry',0,.3),end=pos('select',1,.79),bend=end[0]+(start[0]-end[0])*.32;
+  path([start,[bend,start[1]],[bend,end[1]],end],'flow',true);
+  across('result','usage');
+  svg.innerHTML=out;
+}
+new ResizeObserver(draw).observe(el('network'));
+document.fonts.ready.then(draw);
+window.addEventListener('beforeprint',()=>{document.documentElement.classList.add('printing');draw()});
+window.addEventListener('afterprint',()=>{document.documentElement.classList.remove('printing');draw()});
+draw();
+</script>
+</body>
+</html>
