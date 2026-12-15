@@ -115,11 +115,12 @@ test('目录自动发现并保留最后一次成功目录，不把未知来源�
     res.end(JSON.stringify({ data: [{ id: 'one' }, { id: 'two' }, { id: 'one' }] }));
   });
   const gateway = await make(t, { providers: [{ id: 'a', baseURL: url, free: true }] });
-  assert.deepEqual(gateway.models().data.map((m) => m.id), ['auto', 'a/one', 'a/two']);
+  const ids = ['auto', 'group/chat', 'a/one', 'a/two'];
+  assert.deepEqual(gateway.models().data.map((m) => m.id), ids);
   healthy = false;
   const result = await gateway.refreshModels();
   assert.equal(result[0].ok, false);
-  assert.equal(gateway.models().data.length, 3);
+  assert.deepEqual(gateway.models().data.map((m) => m.id), ids);
   assert.deepEqual(gateway.sources()[0].discoveredModels, ['one', 'two']);
 });
 
@@ -337,7 +338,7 @@ test('配置模型白名单阻止目录中的图片视频模型进入 auto', asy
     else reply(res);
   });
   const gateway = await make(t, { providers: [provider('a', url, { models: ['chat'], discover: true })] });
-  assert.deepEqual(gateway.models().data.map((m) => m.id), ['auto', 'a/chat']);
+  assert.deepEqual(gateway.models().data.map((m) => m.id), ['auto', 'group/chat', 'a/chat']);
   assert.deepEqual(gateway.sources()[0].discoveredModels, ['chat', 'video']);
 });
 

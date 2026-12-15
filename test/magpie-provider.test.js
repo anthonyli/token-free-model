@@ -27,9 +27,12 @@ test('项目、命令行和 Magpie 供应商共用名称，短命令 tfm 可用'
 });
 
 async function open(t, baseURL, options = { localNoKey: true }) {
-  const gateway = await createGateway({ providers: [provider('mock', baseURL, {
-    models: [{ id: 'group/m', capabilities: { vision: true, tools: false } }],
-  })] });
+  const gateway = await createGateway({
+    providers: [provider('mock', baseURL, {
+      models: [{ id: 'group/m', capabilities: { vision: true, tools: false } }, 'writer'],
+    })],
+    groups: { '写作': ['mock/writer'] },
+  });
   const server = createGatewayServer(gateway, options);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -37,7 +40,7 @@ async function open(t, baseURL, options = { localNoKey: true }) {
   return 'http://127.0.0.1:' + server.address().port + '/v1';
 }
 
-test('Magpie 原生插件只需连接本机，目录与指定模型 ID 保持一致，JSON 和 SSE 通过真实网关', async (t) => {
+test('Magpie 插件可在自动路由、内置组、自定义组和具体模型间切换，JSON 和 SSE 通过真实网关', async (t) => {
   const bodies = [];
   const target = await upstream(t, async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer mock-upstream-secret');
@@ -56,26 +59,27 @@ test('Magpie 原生插件只需连接本机，目录与指定模型 ID 保持一
   assert.equal(result.type, 'success');
   const auth = { ...result, type: 'api' };
   const models = await hooks.provider.models(config.provider[hooks.auth.provider], { auth });
-  assert.deepEqual(Object.keys(models), ['auto', 'mock/group/m']);
+  assert.deepEqual(Object.keys(models), ['auto', 'group/chat', 'group/vision', 'group/写作', 'mock/group/m', 'mock/writer']);
+  assert.equal(models['group/vision'].capabilities.input.image, true);
   const m = models['mock/group/m'];
-  assert.equal(m.api.id, 'mock/group/m');
   assert.equal(m.capabilities.input.image, true);
   assert.equal(m.capabilities.toolcall, false);
   const loader = await hooks.auth.loader(async () => auth);
   assert.equal(loader.baseURL, baseURL);
-  for (const stream of [false, true]) {
+  for (const [id, stream] of [['auto', false], ['group/vision', false], ['group/写作', true], ['mock/group/m', true]]) {
+    assert.equal(models[id].api.id, id);
     const headers = { 'Content-Type': 'application/json' };
     await hooks['chat.headers']({ model: { providerID: hooks.provider.id }, sessionID: 'same-chat' }, { headers });
     const res = await loader.fetch(loader.baseURL + '/chat/completions', {
       method: 'POST', headers,
-      body: JSON.stringify({ model: stream ? m.api.id : 'auto', stream, messages: [{ role: 'user', content: 'hi' }] }),
+      body: JSON.stringify({ model: models[id].api.id, stream, messages: [{ role: 'user', content: 'hi' }] }),
     });
     assert.equal(res.status, 200);
     const text = await res.text();
     assert.match(text, /answer/);
     if (stream) assert.match(text, /\[DONE\]/);
   }
-  assert.deepEqual(bodies, ['group/m', 'group/m']);
+  assert.deepEqual(bodies, ['group/m', 'group/m', 'writer', 'group/m']);
   await assert.rejects(loader.fetch('https://elsewhere.invalid/v1/chat/completions', { method: 'POST' }), /网关/);
 });
 
@@ -96,7 +100,7 @@ test('免 Key 插件拒绝远程 URL、非网关接口和需要密钥的网关',
   }
 });
 
-test('只有 TFM 收到 Magpie 会话 ID，不能直接写入请求头的会话使用稳定摘要', async (t) => {
+test('只有 TF 收到 Magpie 会话 ID，不能直接写入请求头的会话使用稳定摘要', async (t) => {
   const hooks = await TokenFreeModelPlugin();
   const model = { providerID: hooks.provider.id };
   const seen = [];

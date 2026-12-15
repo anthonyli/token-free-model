@@ -3,11 +3,18 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { GatewayError, errorBody } from './errors.js';
 import { errorEvent } from './protocols.js';
+import { operations } from './media.js';
 import { formatSSE } from './sse.js';
 
 function sendJSON(response, status, body, headers = {}) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
   response.end(JSON.stringify(body));
+}
+
+function sendResult(response, result, headers) {
+  if (!result.bytes) return sendJSON(response, 200, result.data, headers);
+  response.writeHead(200, { ...headers, 'Content-Type': result.contentType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  response.end(result.bytes);
 }
 
 function digest(value) { return createHash('sha256').update(value).digest(); }
@@ -63,7 +70,7 @@ function protocolError(protocol, error) {
   return { type: 'error', error: { type, message: errorBody(error).error.message } };
 }
 
-export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey = false, maxBodyBytes = 2 * 1024 * 1024, allowedOrigins = [] } = {}) {
+export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = new Map(), localNoKey = false, maxBodyBytes = 2 * 1024 * 1024, allowedOrigins = [] } = {}) {
   const values = [...(apiKey ? [apiKey] : []), ...apiKeys];
   const keyless = () => (typeof localNoKey === 'function' ? localNoKey() : localNoKey) === true;
   if ((!values.length && !keyless()) || values.some((key) => typeof key !== 'string' || key.length < 8 || /[\r\n]/.test(key))) {
@@ -73,11 +80,12 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
   if (!Array.isArray(allowedOrigins) || allowedOrigins.some((x) => typeof x !== 'string' || x === '*')) {
     throw new GatewayError('allowedOrigins 必须是明确的来源列表，不能使用通配符', { code: 'invalid_config' });
   }
-  const keys = values.map(digest);
+  const keys = values.map(value => ({ digest: digest(value), groups: grants.get(value) }));
   const paths = new Map([
     ['/v1/chat/completions', 'chat'],
     ['/v1/responses', 'responses'],
     ['/v1/messages', 'messages'],
+    ...Array.from(operations, ([type, path]) => ['/v1' + path, type]),
   ]);
   return async function handler(request, response) {
     const controller = new AbortController();
@@ -110,14 +118,22 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
       }
       const token = tokenOf(request);
       const supplied = typeof token === 'string' ? digest(token) : null;
-      const local = keyless() && directLocal(request);
-      const authenticated = supplied && keys.some((key) => timingSafeEqual(key, supplied));
+      const local = !grants.size && keyless() && directLocal(request);
+      const authenticated = supplied && keys.find(key => timingSafeEqual(key.digest, supplied));
       if (!local && !authenticated) {
         throw new GatewayError('缺少有效的网关访问密钥', { status: 401, code: 'authentication_error' });
       }
+      const clientId = authenticated ? supplied.toString('hex') : 'local';
+      const video = /^\/v1\/videos\/([a-f0-9-]{36})(\/content)?$/.exec(url.pathname);
+      if (video && request.method === 'GET') {
+        const result = await gateway.videoResult(video[1], {
+          clientId, content: !!video[2], index: url.searchParams.get('index'), signal: controller.signal,
+        });
+        return sendResult(response, result);
+      }
       if (url.pathname === '/v1/models') {
         if (request.method !== 'GET') throw new GatewayError('该接口仅支持 GET', { status: 405, code: 'method_not_allowed' });
-        sendJSON(response, 200, gateway.models());
+        sendJSON(response, 200, gateway.models(authenticated?.groups, url.searchParams.get('type') ?? 'text'));
         return;
       }
       if (url.pathname === '/v1/messages/count_tokens') {
@@ -133,7 +149,8 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
       envelope = await gateway.request(protocol, body, {
         signal: controller.signal,
         sessionId: request.headers['x-tfm-session-id'],
-        clientId: authenticated ? supplied.toString('hex') : 'local',
+        clientId,
+        allowedGroups: authenticated?.groups,
       });
       const headers = {
         'X-Gateway-Request-Id': envelope.requestID,
@@ -142,7 +159,7 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], localNoKey
         'X-Gateway-Attempts': String(envelope.attempts ?? 1),
       };
       if (!envelope.events) {
-        sendJSON(response, 200, envelope.data, headers);
+        sendResult(response, envelope, headers);
         return;
       }
       response.writeHead(200, {

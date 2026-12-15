@@ -31,7 +31,7 @@ test('健康检查不需要密钥，不调用上游；模型目录需要鉴权',
   assert.equal((await fetch(url + '/v1/models')).status, 401);
   const response = await fetch(url + '/v1/models', { headers });
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).data.map((m) => m.id), ['auto', 'agnes/m']);
+  assert.deepEqual((await response.json()).data.map((m) => m.id), ['auto', 'group/chat', 'agnes/m']);
   assert.equal(calls, 0);
 });
 

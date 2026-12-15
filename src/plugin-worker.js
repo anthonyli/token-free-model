@@ -30,7 +30,7 @@ async function dispatch({ id, op, data }) {
       return Buffer.from(value).toString('base64');
     } catch (e) { active.delete(data); throw e; }
   }
-  if (['catalog', 'begin', 'finish', 'usage'].includes(op)) return adapter[op](data);
+  if (['catalog', 'authorize', 'begin', 'finish', 'usage'].includes(op)) return adapter[op](data);
   throw new Error('unknown command');
 }
 

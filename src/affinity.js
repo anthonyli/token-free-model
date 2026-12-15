@@ -16,7 +16,7 @@ export class SessionRoutes {
     return createHmac('sha256', this.#secret).update(JSON.stringify(parts)).digest('hex');
   }
 
-  begin(body, entries, sessionId, clientId = 'sdk') {
+  begin(body, entries, sessionId, clientId = 'sdk', { automatic, members, groupedIDs, type }) {
     if (sessionId === undefined) return;
     // Commas would also allow several different HTTP header values to be joined.
     if (typeof sessionId !== 'string' || !/^[\x21-\x2b\x2d-\x7e]{1,256}$/.test(sessionId)) {
@@ -25,9 +25,11 @@ export class SessionRoutes {
     if (typeof clientId !== 'string' || !clientId || clientId.length > 256) throw invalid('clientId 无效');
     const { affinity, sessionTtlMs, maxSessions } = this.options;
     const conversation = this.#digest('conversation', clientId, sessionId);
-    const key = this.#digest('route', conversation, body.model);
+    // A changed group should immediately honor the new selection, even when
+    // the old winner would still be eligible in the global fallback pool.
+    const key = this.#digest('route', conversation, type, body.model, members);
     const pluginId = (provider) => this.#digest('plugin', conversation, provider.id);
-    if (affinity === 'off' || !['auto', 'auto-local'].includes(body.model)) return { pluginId };
+    if (affinity === 'off' || !automatic) return { pluginId };
 
     const now = Date.now();
     // Successful writes refresh insertion order, so expiry/eviction is oldest first.
@@ -41,17 +43,31 @@ export class SessionRoutes {
     this.#pending.set(key, pending);
     pending.active++;
     const sequence = ++pending.issued;
-    const follow = affinity === 'session' || body.messages.at(-1)?.role === 'tool';
+    const follow = affinity === 'session' || body.messages?.at(-1)?.role === 'tool';
     const previous = follow ? this.#bindings.get(key) : undefined;
     const preferred = previous && entries.find((entry) => entry.publicID === previous.model);
-    // Prioritize an equivalent model on another account before changing models.
+    // Prefer the same model on another account only within a fallback tier.
     // Sort only this request's eligible entries. Never revive a disabled model.
-    const first = preferred ?? entries[0];
-    const rank = (e) => e === first ? 0 : e.id === first.id && e.provider.quotaGroup !== first.provider.quotaGroup ? 1 : 2;
-    entries.sort((a, b) => rank(a) - rank(b));
+    let first = preferred ?? entries[0];
+    const priority = members && new Set(members);
+    const rank = (e) => {
+      if (e.publicID === preferred?.publicID) return 0;
+      if (priority?.has(e.publicID)) return 1;
+      const sameModel = e.publicID === first.publicID ||
+        (e.id === first.id && e.provider.quotaGroup !== first.provider.quotaGroup);
+      const tier = groupedIDs?.has(e.publicID) ? 2 : 4;
+      return sameModel ? tier : tier + 1;
+    };
+    // Catalog updates replace entry objects. Keep the same preference and
+    // request sequence while ranking the refreshed candidates.
+    const reorder = candidates => {
+      first ??= candidates[0];
+      candidates.sort((a, b) => rank(a) - rank(b));
+    };
+    reorder(entries);
 
     return {
-      pluginId, preferred,
+      pluginId, preferred, reorder,
       commit: (model) => {
         // A late completion cannot take a session back from a newer success.
         if (pending.committed >= sequence) return;

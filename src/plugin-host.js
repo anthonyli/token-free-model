@@ -11,6 +11,13 @@ const failure = (code = 'plugin_unavailable') => new GatewayError(
   { code, status: 502, retryable: true },
 );
 
+// Only methods with no extra prompts can be driven by the desktop and CLI.
+export function pluginLoginOperation(method) {
+  if (!method || method.requiresInput) return;
+  if (method.type === 'api' && method.keyless === true) return 'authorize';
+  if (method.type === 'oauth') return 'begin';
+}
+
 // Each waiter keeps its own deadline. A background sync or the first call
 // after a restart may have a much longer timeout than a new chat attempt.
 async function waitFor(task, signal) {
@@ -104,17 +111,18 @@ export class PluginHost {
     finally { if (listing === this.listing) this.listing = null; }
   }
 
-  async request(body, requestID, signal, sessionID) {
+  async request(body, requestID, signal, sessionID, type = 'text', video) {
     // After a crash or a restart, re-check the catalog before any dispatch.
     if (!this.available || this.listing) await this.catalog(signal);
     signal.throwIfAborted();
-    if (!this.available?.has(body.model)) throw failure();
+    if (this.retired || !this.available?.has(body.model)) throw failure();
     const id = ++this.seq;
     const child = this.child;
     this.streams.add(id);
     const stop = () => {
       this.streams.delete(id);
       signal.removeEventListener('abort', cancel);
+      if (this.retired && !this.streams.size) this.close();
     };
     const cancel = () => {
       stop();
@@ -122,7 +130,7 @@ export class PluginHost {
     };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const meta = await this.call('request', { body, requestID, sessionID }, signal, id);
+      const meta = await this.call('request', { body, requestID, sessionID, type, video }, signal, id);
       const headers = new Headers();
       if (meta.type) headers.set('content-type', meta.type);
       if (meta.retry) headers.set('retry-after', meta.retry);
@@ -150,16 +158,23 @@ export class PluginHost {
     if (child.exitCode == null && !child.signalCode) child.kill('SIGKILL');
   }
 
+  retire() {
+    this.retired = true;
+    if (!this.streams.size) this.close();
+  }
+
   close() { this.closed = true; this.stop(); }
 }
 
 // Dynamically discovered models need a positive free declaration. A host
 // allowance may opt in specific metered models, never a whole paid catalog.
 export function pluginModel(provider, item) {
-  if (item.chat !== true) return;
+  const media = item.media === true && provider.plugin.mode === 'chat';
+  if (item.chat !== true && !media) return;
   const selected = provider.models.find((m) => m.id === item.id);
   if (provider.models.length && !selected) return;
   const free = (selected?.free ?? provider.free) &&
     ((item.free && !item.priced) || (selected && provider.plugin.useAllowance === true));
-  return { id: item.id, free, capabilities: { ...item.capabilities, ...provider.capabilities, ...selected?.capabilities } };
+  return { id: item.id, free, chat: item.chat === true, media,
+    capabilities: { ...item.capabilities, ...provider.capabilities, ...selected?.capabilities } };
 }

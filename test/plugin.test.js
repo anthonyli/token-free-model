@@ -162,6 +162,8 @@ test('任务插件仅允许手动完整模型 ID，禁止自动重试和并发',
   const task = source(url, { mode: 'task' });
   assert.throws(() => normalizeConfig({ providers: [{ ...task, maxConcurrency: 2 }] }), /maxConcurrency/);
   const g = await create(t, [task]);
+  assert.ok(g.builtinGroups().every(group => !group.members.length));
+  await assert.rejects(g.chatCompletions(input('group/chat')), { code: 'no_available_model' });
   await assert.rejects(g.chatCompletions(input()), { code: 'no_available_model' });
   await assert.rejects(g.chatCompletions(input('chat')), { code: 'invalid_request' });
   await assert.rejects(g.chatCompletions(input('account/chat')), { code: 'upstream_error' });
@@ -254,4 +256,31 @@ test('后台刷新未结束时，每个请求仍按自己的超时切换备用�
     assert.ok(host.listing);
   } finally { pause.resolve(); }
   assert.ok((await sync)[0].ok);
+});
+
+test('在线停用插件立即停止新路由，已开始的流仍能读完，再启用会换用新进程', async t => {
+  const proceed = deferred();
+  t.after(() => proceed.resolve());
+  const url = await upstream(t, async (req, res) => {
+    if (!(await bodyOf(req)).stream) return reply(res);
+    res.setHeader('Content-Type', 'text/event-stream');
+    event(res, { content: 'first' });
+    await proceed.promise;
+    event(res, { content: 'last' });
+    event(res, {}, 'stop');
+    res.end('data: [DONE]\n\n');
+  });
+  const p = source(url);
+  const g = await create(t, [p]);
+  const stream = await g.chatCompletions(input('account/chat', 'hello', true));
+  try {
+    g.replaceProvider(p.id, { pluginChange: true, providers: [] });
+    assert.equal(g.sources().length, 0);
+    await assert.rejects(g.chatCompletions(input('account/chat')), { code: 'model_not_found' });
+    await g.replaceProvider(p.id, { pluginChange: true, providers: [p] });
+    assert.equal(text(await g.chatCompletions(input('account/chat'))), 'OK');
+  } finally { proceed.resolve(); }
+  let message = '';
+  for await (const e of stream) message += e.choices[0]?.delta?.content ?? '';
+  assert.equal(message, 'firstlast');
 });

@@ -4,11 +4,19 @@ import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { classifyModel, isChatModel } from './modalities.js';
+import { modelDetail } from './model-details.js';
+import { classifyModel, isChatModel, isMediaModel } from './modalities.js';
+import { operations } from './media.js';
 
 const valid = (id) => typeof id === 'string' && id.length > 0 && id.length <= 512 && id === id.trim() && !/[\x00-\x1f\x7f]/.test(id);
 const clean = (s) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300) : '';
 const chatSDKs = new Set(['@ai-sdk/openai-compatible', '@ai-sdk/groq', '@ai-sdk/deepseek', '@ai-sdk/xai', 'groq', 'deepseek', 'xai']);
+const keyless = m => m?.type === 'api' && m.keyless === true;
+
+function zeroCost(value) {
+  if (value && typeof value === 'object') return Object.values(value).every(zeroCost);
+  return value === 0 || (typeof value === 'string' && /^x?0(?:\.0+)?$/i.test(value));
+}
 
 function modelInfo(key, value, provider) {
   const m = value ?? {};
@@ -23,10 +31,10 @@ function modelInfo(key, value, provider) {
   const hints = { id: key, chat: chatSDKs.has(npm), vision: capabilities.vision };
   const types = classifyModel(m, hints);
   const chat = hints.chat && isChatModel(m, types, hints);
-  const cost = m.cost ?? {};
-  const priced = [m.rate, cost.input, cost.output, cost.cache_read, cost.cache_write, cost.cache?.read, cost.cache?.write]
-    .some((n) => n != null && Number(String(n).replace(/^x/i, '')) !== 0);
-  return { id: key, capabilities, ...types, chat, free: m.free === true, priced: priced || m.free === false };
+  const media = npm === '@ai-sdk/openai-compatible' && isMediaModel(types);
+  const priced = [m.rate, m.cost, m.pricing, m.price].some(n => n != null && !zeroCost(n));
+  return { id: key, detail: modelDetail(m, key), capabilities, ...types, chat, media,
+    free: m.free === true, priced: priced || m.free === false || m.isFree === false };
 }
 
 function save(file, data) {
@@ -116,7 +124,8 @@ export async function openAdapter(options) {
     const info = config.provider?.[provider] ?? {};
     const methods = plugin.hooks.auth?.methods ?? [];
     return { provider, export: plugin.name, name: clean(info.name), sdk: clean(info.npm),
-      methods: methods.map((m, index) => ({ index, type: clean(m.type), label: clean(m.label) })),
+      methods: methods.map((m, index) => ({ index, type: clean(m.type), label: clean(m.label),
+        keyless: keyless(m), requiresInput: !!m.prompts?.length })),
       dynamic: typeof plugin.hooks.provider?.models === 'function', models: Object.keys(info.models ?? {}).filter(valid) };
   });
   if (inspect) return { manifest };
@@ -125,6 +134,14 @@ export async function openAdapter(options) {
   const provider = { id, models: {}, ...config.provider?.[id] };
   let models = new Map();
   let login;
+  function completeLogin(result) {
+    if (result?.type !== 'success') throw new Error('login rejected');
+    const { type, ...fields } = result;
+    if (typeof fields.access === 'string' && fields.access) setAuth({ ...fields, type: 'oauth' }, true);
+    else if (typeof fields.key === 'string' && fields.key) setAuth({ ...fields, type: 'api' }, true);
+    else throw new Error('missing authorization');
+    return true;
+  }
   async function prepare() {
     if (!auth && !anonymous) throw new Error('sign in first');
     assertCurrent();
@@ -142,22 +159,25 @@ export async function openAdapter(options) {
   }
   return {
     manifest,
+    async authorize({ method }) {
+      // A keyless API method supplies its own auth result, without a browser callback.
+      const selected = hooks.auth?.methods?.[method];
+      if (apiKey || anonymous || !Number.isSafeInteger(method) || !keyless(selected) ||
+          selected.prompts?.length || typeof selected.authorize !== 'function') throw new Error('unsupported login method');
+      return completeLogin(await selected.authorize({}));
+    },
     async begin({ method }) {
       const selected = hooks.auth?.methods?.[method];
       if (apiKey || anonymous || selected?.type !== 'oauth' || selected.prompts?.length) throw new Error('unsupported login method');
       login = await selected.authorize({});
       if (!['auto', 'code'].includes(login.method) || !/^https?:\/\//.test(login.url)) throw new Error('unsupported login');
-      return { url: new URL(login.url).href, instructions: clean(login.instructions), method: login.method };
+      return { url: new URL(login.url).href, instructions: clean(login.instructions), method: login.method,
+        manual: login.method === 'code' && login.opened === true };
     },
     async finish({ code }) {
       const result = await login.callback(code);
       login = null;
-      if (result?.type !== 'success') throw new Error('login rejected');
-      const { type, ...fields } = result;
-      if (fields.access) setAuth({ ...fields, type: 'oauth' }, true);
-      else if (fields.key) setAuth({ ...fields, type: 'api' }, true);
-      else throw new Error('missing authorization');
-      return true;
+      return completeLogin(result);
     },
     async catalog() {
       await prepare();
@@ -170,7 +190,7 @@ export async function openAdapter(options) {
       for (const [key, row] of Object.entries(rows)) {
         const info = modelInfo(key, row, provider);
         if (!info) continue;
-        if (info.chat) next.set(key, row ?? {});
+        if (info.chat || info.media) next.set(key, { model: row ?? {}, info });
         result.push(info);
       }
       models = next;
@@ -186,25 +206,33 @@ export async function openAdapter(options) {
         ...Object.fromEntries(['used', 'limit', 'balance', 'resetsAt'].filter((key) => Number.isFinite(w[key])).map((key) => [key, w[key]])),
       }));
     },
-    async request({ body, requestID, sessionID }, signal) {
+    async request({ body, requestID, sessionID, type = 'text', video }, signal) {
       await prepare();
-      const model = models.get(body.model);
-      if (!model) throw new Error('unavailable model');
+      const { model, info } = models.get(body.model) ?? {};
+      if (!model || !(type === 'text' ? info.chat : info.media && operations.has(type) && info.outputs.includes(type))) {
+        throw new Error('unavailable model');
+      }
       const base = loader.baseURL || model.api?.url || model.provider?.api || provider.api || provider.options?.baseURL;
       const url = new URL(base);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('invalid endpoint');
-      url.pathname = url.pathname.replace(/\/+$/, '') + '/chat/completions';
+      url.pathname = url.pathname.replace(/\/+$/, '') + (operations.get(type) ?? '/chat/completions');
+      if (video) {
+        if (type !== 'video' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,255}$/.test(video.id)) throw new Error('invalid job');
+        url.pathname += '/' + encodeURIComponent(video.id) + (video.content ? '/content' : '');
+        if (video.index != null) url.searchParams.set('index', video.index);
+      }
       const key = loader.apiKey ?? (auth?.type === 'api' ? auth.key : undefined);
       const headers = new Headers(key ? { Authorization: 'Bearer ' + key } : {});
       for (const extra of [provider.options?.headers, model.headers, loader.headers]) {
         if (extra) new Headers(extra).forEach((v, k) => headers.set(k, v));
       }
       headers.set('content-type', 'application/json');
-      headers.set('accept', body.stream ? 'text/event-stream' : 'application/json');
+      headers.set('accept', body.stream ? 'text/event-stream' : video?.content ? 'video/*, application/octet-stream'
+        : type === 'audio' ? 'audio/*, application/octet-stream, application/json' : 'application/json');
       const output = { headers: Object.fromEntries(headers) };
       await hooks['chat.headers']?.({ sessionID: sessionID || requestID, provider, model: { ...model, providerID: id, id: body.model } }, output);
-      const payload = JSON.stringify({ ...body, model: model.api?.id ?? model.id ?? body.model });
-      return (loader.fetch ?? fetch)(url.href, { method: 'POST', headers: output.headers, body: payload, signal, redirect: 'error' });
+      const payload = video ? undefined : JSON.stringify({ ...body, model: model.api?.id ?? model.id ?? body.model });
+      return (loader.fetch ?? fetch)(url.href, { method: video ? 'GET' : 'POST', headers: output.headers, body: payload, signal, redirect: 'error' });
     },
   };
 }

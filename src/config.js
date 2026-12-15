@@ -1,4 +1,5 @@
 import { GatewayError } from './errors.js';
+import { normalizeGroups } from './groups.js';
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeQuota } from './quota.js';
 import { pluginRoot, validatePackage } from './plugin-packages.js';
@@ -56,8 +57,8 @@ function capabilities(value = {}) {
   return { ...value };
 }
 
-export function normalizeConfig(input, env = process.env) {
-  if (!input || !Array.isArray(input.providers) || input.providers.length === 0) bad('至少需要一个 providers 配置');
+export function normalizeConfig(input, env = process.env, { allowEmptyProviders = false } = {}) {
+  if (!input || !Array.isArray(input.providers) || (!allowEmptyProviders && !input.providers.length)) bad('至少需要一个 providers 配置');
   const seen = new Set();
   const quotas = new Map();
   if (input.pluginDir !== undefined && (typeof input.pluginDir !== 'string' || !input.pluginDir.trim())) bad('pluginDir 无效');
@@ -147,8 +148,11 @@ export function normalizeConfig(input, env = process.env) {
   if (input.auto !== undefined && (!Array.isArray(input.auto) || input.auto.some((x) => typeof x !== 'string' || !x || x === 'auto'))) {
     bad('auto 必须是具体模型 id 的数组');
   }
+  const groups = normalizeGroups(input.groups);
+  if (seen.has('group') && Object.keys(groups).length) bad('使用分组时请将名为 group 的渠道改名');
   return {
     providers: providers.sort((a, b) => a.priority - b.priority),
+    groups,
     routing: routingOptions(input.routing),
     quotaFile: input.quotaFile,
     pluginDir: input.pluginDir ? resolve(input.pluginDir) : pluginRoot(env),
