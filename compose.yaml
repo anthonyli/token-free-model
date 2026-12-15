@@ -7,7 +7,7 @@ services:
     stop_grace_period: 30s
     env_file: .env
     environment:
-      GATEWAY_API_KEY: "${GATEWAY_API_KEY:?请在 .env 中设置 GATEWAY_API_KEY}"
+      GATEWAY_API_KEY: "${GATEWAY_API_KEY:-}"
       KILO_FREE: "${KILO_FREE:-0}"
       HOST: 0.0.0.0
       PORT: "3426"

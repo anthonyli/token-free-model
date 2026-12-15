@@ -11,7 +11,9 @@
   "engines": { "node": ">=22.15.0" },
   "exports": {
     ".": "./src/index.js",
-    "./http": "./src/http.js"
+    "./http": "./src/http.js",
+    "./examples/pageon-next": "./examples/pageon-next.js",
+    "./examples/supabase-budget": "./examples/supabase-budget.js"
   },
   "bin": { "token-free-model": "./bin/server.js", "tfm": "./bin/server.js" },
   "scripts": {
@@ -28,12 +30,13 @@
     "check": "node --check bin/server.js && node -e \"import('./src/index.js')\""
   },
   "files": [
-    "src/*.js", "config/providers.json", "config/pricing.json", "config/offers.json", "config/official-pages.json", "config/agnes-prices.json", "bin/server.js", "examples/node-app.js", "examples/smoke.js",
+    "src/*.js", "config/providers.json", "config/pricing.json", "config/offers.json", "config/official-pages.json", "config/agnes-prices.json", "bin/server.js", "examples/node-app.js", "examples/pageon.js", "examples/pageon-next.js", "examples/smoke.js",
+    "examples/supabase-budget.js", "examples/supabase-budget.sql", "examples/products.config.json",
     "examples/agnes.config.json", "examples/mixed.config.json", "examples/workbuddy.config.json",
     "plugins/token-free-model-plugin/index.mjs", "plugins/token-free-model-plugin/package.json",
     "plugins/token-free-model-plugin/README.md", "plugins/token-free-model-plugin/LICENSE",
     "plugins/token-free-model-plugin/PRIVACY.md", "docs/pricing.md", "docs/plugins.md", "docs/routing-plan.md", "docs/free-directory.md",
-    "docs/roadmap.md", "docs/server-plan.md", "docs/magpie-compatibility.md", "deploy/up.sh", "deploy/README.md",
+    "docs/roadmap.md", "docs/server-plan.md", "docs/pageon-next.md", "docs/magpie-compatibility.md", "deploy/up.sh", "deploy/README.md",
     "Dockerfile", ".dockerignore", "compose.yaml", ".env.example", "LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES"
   ]
 }

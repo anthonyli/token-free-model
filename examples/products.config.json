@@ -1,0 +1,37 @@
+{
+  "server": {
+    "products": {
+      "PAGEON": {
+        "models": ["a/writer", "b/writer"],
+        "maxConcurrency": 2,
+        "quota": { "dailyRequests": 20, "timeZone": "Asia/Shanghai" }
+      }
+    }
+  },
+  "providers": [
+    {
+      "id": "a",
+      "baseURL": "https://a.invalid/v1",
+      "apiKeyEnv": "TF_SOURCE_A_KEY",
+      "free": true,
+      "discover": true,
+      "models": ["writer"],
+      "priority": 10,
+      "quotaGroup": "account-a",
+      "quota": { "dailyRequests": 15, "timeZone": "Asia/Shanghai" },
+      "entitlements": { "writer": { "type": "unknown" } }
+    },
+    {
+      "id": "b",
+      "baseURL": "https://b.invalid/v1",
+      "apiKeyEnv": "TF_SOURCE_B_KEY",
+      "free": true,
+      "discover": true,
+      "models": ["writer"],
+      "priority": 20,
+      "quotaGroup": "account-b",
+      "quota": { "dailyRequests": 15, "timeZone": "Asia/Shanghai" },
+      "entitlements": { "writer": { "type": "unknown" } }
+    }
+  ]
+}
