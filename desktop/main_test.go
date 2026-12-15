@@ -2,17 +2,33 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
+func TestDesktopDisplayName(t *testing.T) {
+	if displayName != "TF" || desktopWindowOptions().Title != displayName || appName != "token-free-model" {
+		t.Fatal("desktop title and product identifier must remain distinct")
+	}
+}
+
 func TestMagpieImportURL(t *testing.T) {
-	state := map[string]any{"status": "ready", "baseURL": "http://127.0.0.1:41001/v1"}
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.RequestURI != "/v1/models" || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected Magpie catalog request")
+		}
+		w.Write([]byte(`{"data":[{"id":"auto"},{"id":"group/chat"},{"id":"group/写作"},{"id":"mock/org/a+b:free"},{"id":"mock/a,b"}]}`))
+	}))
+	defer local.Close()
+	state := map[string]any{"status": "ready", "baseURL": local.URL + "/v1"}
 	for _, noKey := range []any{false, true, nil, "true"} {
 		state["localNoKey"] = noKey
 		link, err := magpieImportURL(state)
@@ -24,15 +40,18 @@ func TestMagpieImportURL(t *testing.T) {
 			t.Fatal("invalid Magpie link")
 		}
 		q := u.Query()
-		if q.Get("name") != "token-free-model" || q.Get("id") != "token-free-model" || q.Get("chat") != state["baseURL"] || q.Get("models") != "auto" {
+		if q.Get("name") != "token-free-model" || q.Get("id") != "token-free-model" || q.Get("chat") != state["baseURL"] {
 			t.Fatal("incorrect provider settings")
 		}
 		if noKey == true {
+			if q.Get("models") != "auto,group/chat,group/写作,mock/org/a+b:free" {
+				t.Fatal("expected the callable routes and model IDs in gateway order")
+			}
 			if len(q) != 5 || q.Get("key") != "local" {
 				t.Fatal("expected only a local placeholder")
 			}
-		} else if len(q) != 4 || q.Has("key") {
-			t.Fatal("authenticated mode must not include key in URL")
+		} else if len(q) != 3 || q.Has("key") || q.Has("models") {
+			t.Fatal("authenticated mode must leave catalog discovery to the key entered in Magpie")
 		}
 	}
 	for _, address := range []string{
@@ -44,6 +63,53 @@ func TestMagpieImportURL(t *testing.T) {
 		if _, err := magpieImportURL(state); err == nil {
 			t.Fatalf("accepted %q", address)
 		}
+	}
+}
+
+func TestMagpieImportCatalog(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect/models":
+			http.Redirect(w, r, "/many/models", http.StatusFound)
+		case "/many/models":
+			w.Write([]byte(`{"data":[{"id":"auto"},{"id":"group/chat"}`))
+			for i := range 250 {
+				w.Write([]byte(`,{"id":"mock/m` + strconv.Itoa(i) + `"}`))
+			}
+			w.Write([]byte("]}"))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer local.Close()
+	for _, path := range []string{"/redirect", "/locked"} {
+		if _, err := magpieModelIDs(local.URL + path); err == nil {
+			t.Fatal("accepted an inaccessible catalog")
+		}
+	}
+	ids, err := magpieModelIDs(local.URL + "/many")
+	if err != nil || len(ids) != 200 || ids[1] != "group/chat" || ids[199] != "mock/m197" {
+		t.Fatal("expected routes first and the Magpie import limit")
+	}
+}
+
+func TestKiloRequiresPermission(t *testing.T) {
+	var commands strings.Builder
+	g := &Gateway{stdin: &commands}
+	if g.SetKilo(true) == nil {
+		t.Fatal("Kilo available before startup")
+	}
+	for _, source := range []string{"process", "env", "config"} {
+		g.publish(map[string]any{"status": "ready", "canToggleKilo": false, "kiloSource": source})
+		if g.SetKilo(true) == nil || g.SetKilo(false) == nil {
+			t.Fatalf("Kilo change accepted despite %s override", source)
+		}
+	}
+	g.publish(map[string]any{"status": "ready", "canToggleKilo": true})
+	g.settingsMu.Lock()
+	defer g.settingsMu.Unlock()
+	if g.SetKilo(true) == nil || commands.Len() != 0 {
+		t.Fatal("unexpected Kilo command during another settings edit or without permission")
 	}
 }
 
@@ -202,7 +268,7 @@ func TestGatewayPipe(t *testing.T) {
 	repo, work := t.TempDir(), t.TempDir()
 	fixture(t, repo, `
 const send = (state) => console.log(JSON.stringify(state));
-send({status:"ready", flag:process.argv[2], fromFile:process.env.TEST_DESKTOP_FILE});
+send({status:"ready", flag:process.argv[2], preloaded:!!process.env.TEST_DESKTOP_FILE});
 console.log('ignore this');
 send({status:200, message:"not a snapshot"});
 process.stdin.on('data', (data) => send({status:"ready", command:data.toString()}));
@@ -211,6 +277,10 @@ process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
 	t.Chdir(repo)
 	t.Setenv("TOKEN_FREE_MODEL_HOME", work)
 	t.Setenv("HTTPS_PROXY", "http://proxy.invalid")
+	t.Setenv("TEST_DESKTOP_FILE", "")
+	if err := os.Unsetenv("TEST_DESKTOP_FILE"); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(work, ".env"), []byte("TEST_DESKTOP_FILE=loaded\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -240,8 +310,8 @@ process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
 		}
 	}
 	wait("flag", "--desktop")
-	if g.Snapshot()["fromFile"] != "loaded" {
-		t.Fatal("failed to load .env from TOKEN_FREE_MODEL_HOME")
+	if g.Snapshot()["preloaded"] != false {
+		t.Fatal("runtime preloaded .env ahead of the shared workspace loader")
 	}
 	if err := g.Refresh(); err != nil {
 		t.Fatal(err)

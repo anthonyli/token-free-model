@@ -7,6 +7,7 @@ if ! command -v go >/dev/null 2>&1 && [ -x "$HOME/sdk/go/bin/go" ]; then
 fi
 
 name='token-free-model'
+display='TF'
 id='me.sangmu.token-free-model'
 version=$(plutil -extract version raw -o - ../package.json)
 build=$(node -p 'Date.now()')
@@ -53,7 +54,9 @@ cat > "$contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>$name</string>
+  <key>CFBundleName</key><string>$display</string>
+  <key>CFBundleDisplayName</key><string>$name</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleExecutable</key><string>$name</string>
   <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundleIdentifier</key><string>$id</string>
@@ -65,6 +68,13 @@ cat > "$contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint "$contents/Info.plist"
+# Finder honors localized names only when the raw display name matches the
+# .app filename. Keep that filename stable for the existing updater.
+for locale in en zh-Hans zh-Hant; do
+  folder="$resources/$locale.lproj"
+  mkdir -p "$folder"
+  printf '"CFBundleName" = "%s";\n"CFBundleDisplayName" = "%s";\n' "$display" "$display" > "$folder/InfoPlist.strings"
+done
 codesign --force --sign - "$stage/$name.app"
 codesign --verify --strict "$stage/$name.app"
 
@@ -80,7 +90,7 @@ node package-update.mjs "${1:-local}" "$stage/$name.app" "$arch" "$version" "$bu
 if [ -d "$target" ]; then
   if plutil -extract CFBundleVersion raw -o - "$target/Contents/Info.plist" | grep -Eq '^[0-9]+$' &&
     ps -ax -o comm= | grep -Fxq "$(cd ../dist && pwd -P)/$name.app/Contents/MacOS/$name"; then
-    echo '本机更新已就绪，请在打开的客户端点击「更新」。'
+    echo '本机更新已就绪，请点击客户端的更新按钮。'
     exit 0
   fi
   mv "$target" "$stage/previous.app"

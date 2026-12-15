@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -161,7 +162,24 @@ func TestSignedDesktopBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := unpackUpdate(t.Context(), path, t.TempDir(), *m); err != nil {
+	dest := t.TempDir()
+	if err := unpackUpdate(t.Context(), path, dest, *m); err != nil {
 		t.Fatal(err)
+	}
+	// Check the distributed files, including the localized name used by Finder.
+	checkName := func(file, key, want string) {
+		t.Helper()
+		plist := filepath.Join(dest, updateBundle, "Contents", file)
+		got, err := exec.Command("/usr/bin/plutil", "-extract", key, "raw", "-o", "-", plist).Output()
+		if err != nil || strings.TrimSpace(string(got)) != want {
+			t.Fatalf("%s %s = %q, %v; want %q", file, key, got, err, want)
+		}
+	}
+	checkName("Info.plist", "CFBundleName", displayName)
+	checkName("Info.plist", "CFBundleDisplayName", "token-free-model")
+	for _, locale := range []string{"en", "zh-Hans", "zh-Hant"} {
+		file := filepath.Join("Resources", locale+".lproj", "InfoPlist.strings")
+		checkName(file, "CFBundleDisplayName", displayName)
+		checkName(file, "CFBundleName", displayName)
 	}
 }

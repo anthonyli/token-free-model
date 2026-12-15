@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -93,37 +94,68 @@ func normalizeEntry(id string, p providerEntry) (providerEntry, error) {
 	return p, nil
 }
 
-// Ask the selected runtime to parse .env with exactly the flags used for the
-// gateway. Only presence flags come back, never keys or other variable values.
+// The gateway resolves the same workspace for startup and settings. Only
+// presence flags come back here, never keys or other variable values.
 type externalSettings map[string]bool
 
 func probeExternal(ctx context.Context, cmd *exec.Cmd) (externalSettings, error) {
-	const probe = `
-const flags = {};
-for (const [k,v] of Object.entries(process.env)) {
-  if (!v || (k !== 'GATEWAY_CONFIG' && !/^(OPENROUTER|AGNES|NVIDIA|ARK|GROQ|GEMINI|SILICONFLOW|MODELSCOPE)_(API_KEY|MODELS|DAILY|MONTHLY|TOTAL|EXPIRES_AT|TRIAL)$/.test(k))) continue;
-  flags[k] = true;
-  if (k.endsWith('_TRIAL')) flags[k+'_ON'] = v === '1';
-}
-process.stdout.write(JSON.stringify(flags));`
 	check, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	// The last two arguments are the gateway entry point and --desktop.
-	args := append([]string{}, cmd.Args[1:len(cmd.Args)-2]...)
-	p := exec.CommandContext(check, cmd.Path, append(args, "--eval", probe)...)
+	p := exec.CommandContext(check, cmd.Path, cmd.Args[1:]...)
+	p.Args[len(p.Args)-1] = "--settings-flags"
 	p.Dir, p.Env = cmd.Dir, cmd.Env
 	body, err := p.Output()
 	var flags externalSettings
 	if err != nil || json.Unmarshal(body, &flags) != nil || flags == nil {
-		return nil, errors.New("无法检查环境变量，请检查 .env 和运行环境")
+		return nil, errors.New("无法检查配置来源，请检查 .env 和运行环境")
 	}
 	return flags, nil
 }
 
-func (env externalSettings) external(id string) bool {
+func (env externalSettings) file(name string) string {
+	for _, prefix := range []string{".tfm/", ".open-free-llm/", ""} {
+		if env[prefix+name] {
+			return prefix + name
+		}
+	}
+	return ""
+}
+
+func (env externalSettings) externalField(id string) string {
 	prefix := strings.ToUpper(id)
-	return env[prefix+"_API_KEY"] || needsBudget(id) && (env[prefix+"_MODELS"] || env[prefix+"_DAILY"]) ||
-		(id == "ark" || id == "nvidia") && env[prefix+"_TRIAL"] && !env[prefix+"_TRIAL_ON"]
+	if env[prefix+"_API_KEY"] {
+		return prefix + "_API_KEY"
+	}
+	if needsBudget(id) {
+		for _, suffix := range []string{"_MODELS", "_DAILY"} {
+			if env[prefix+suffix] {
+				return prefix + suffix
+			}
+		}
+	}
+	if (id == "ark" || id == "nvidia") && env[prefix+"_TRIAL"] && !env[prefix+"_TRIAL_ON"] {
+		return prefix + "_TRIAL"
+	}
+	return ""
+}
+
+func (env externalSettings) source(field string, managed bool) (string, string) {
+	switch {
+	case env["GATEWAY_CONFIG"]:
+		return "config", "GATEWAY_CONFIG"
+	case field != "":
+		if env[field+"_PROCESS"] {
+			return "process", field
+		}
+		if env[".env"] {
+			return "env", field
+		}
+		return "external", field
+	case managed:
+		return "desktop", ""
+	default:
+		return "", ""
+	}
 }
 
 func (env externalSettings) enabled(id string) bool {
@@ -243,34 +275,6 @@ func writeProviders(work string, entries providerEntries) error {
 	return nil
 }
 
-func configureProviders(ctx context.Context, cmd *exec.Cmd) error {
-	entries, readErr := readProviders(cmd.Dir)
-	if readErr == nil && len(entries) == 0 {
-		return nil
-	}
-	env, err := probeExternal(ctx, cmd)
-	if err != nil || env["GATEWAY_CONFIG"] {
-		return err
-	}
-	if readErr != nil {
-		return readErr
-	}
-	for id, p := range entries {
-		if env.external(id) {
-			continue
-		}
-		prefix := strings.ToUpper(id)
-		cmd.Env = append(cmd.Env, prefix+"_API_KEY="+p.Key)
-		if needsBudget(id) {
-			cmd.Env = append(cmd.Env, prefix+"_MODELS="+p.Models, prefix+"_DAILY="+p.Daily)
-		}
-		if id == "ark" || id == "nvidia" {
-			cmd.Env = append(cmd.Env, prefix+"_TRIAL=1")
-		}
-	}
-	return nil
-}
-
 func loadSettings() (string, externalSettings, providerEntries, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -297,15 +301,40 @@ func (g *Gateway) ProviderSettings() (map[string]any, error) {
 	view := map[string]any{}
 	for id := range providerURLs {
 		entry, managed := entries[id]
-		external := env.external(id)
+		field := env.externalField(id)
+		external := field != ""
+		source, externalField := env.source(field, managed)
 		view[id] = map[string]any{
 			"hasKey":  managed || env[strings.ToUpper(id)+"_API_KEY"],
 			"managed": managed, "external": external,
+			"source": source, "externalField": externalField,
 			"models": entry.Models, "daily": entry.Daily,
 			"enabled": !custom && (managed && !external || env.enabled(id)),
 		}
 	}
-	return map[string]any{"custom": custom, "providers": view}, nil
+	return map[string]any{
+		"custom": custom, "providers": view,
+		"envFile": env.file(".env"), "configFile": env.file("config.json"),
+	}, nil
+}
+
+// Recheck ownership on every explicit reveal. The settings snapshot can be
+// stale if .env or the desktop file changed while the editor was open.
+func (g *Gateway) RevealProviderKey(id string) (string, error) {
+	if _, ok := providerURLs[id]; !ok {
+		return "", errors.New("未知供应商")
+	}
+	g.settingsMu.Lock()
+	defer g.settingsMu.Unlock()
+	_, env, entries, err := loadSettings()
+	if err != nil {
+		return "", err
+	}
+	entry, managed := entries[id]
+	if !managed || env["GATEWAY_CONFIG"] || env.externalField(id) != "" {
+		return "", errors.New("只能查看当前由桌面端管理的密钥")
+	}
+	return entry.Key, nil
 }
 
 func (g *Gateway) SaveProvider(id, key, models, daily string) error {
@@ -326,27 +355,77 @@ func (g *Gateway) changeProvider(id string, p providerEntry, remove bool) error 
 	if err != nil {
 		return err
 	}
+	previous, exists := entries[id]
+	external := env["GATEWAY_CONFIG"] || env.externalField(id) != ""
 	if remove {
-		if _, ok := entries[id]; !ok {
+		if !exists {
 			return errors.New("没有可移除的桌面配置")
 		}
 		delete(entries, id)
+		if external {
+			// This saved entry was already shadowed and isn't serving requests.
+			return writeProviders(work, entries)
+		}
 	} else {
-		if env["GATEWAY_CONFIG"] || env.external(id) {
+		if external {
 			return errors.New("该来源由自定义配置或环境变量管理")
 		}
 		if p.Key == "" {
-			p.Key = entries[id].Key
+			p.Key = previous.Key
 		}
 		normal, err := normalizeEntry(id, p)
 		if err != nil {
 			return err
 		}
+		if normal == previous {
+			return nil
+		}
 		entries[id] = normal
+	}
+
+	// During startup the child may already have read the old file but not
+	// yet installed its control pipe. Don't report a change it could miss.
+	g.mu.Lock()
+	status := g.last["status"]
+	ready := status == "ready" && g.stdin != nil
+	recoverable := status == "error" && g.stdin == nil && g.stop != nil
+	offline := (status == nil || status == "error") && g.stdin == nil && g.stop == nil
+	starting := g.restarting || !(ready || recoverable || offline)
+	g.mu.Unlock()
+	if starting {
+		return errors.New("网关尚未就绪，请稍后重试")
 	}
 	if err = writeProviders(work, entries); err != nil {
 		return err
 	}
-	g.restart()
-	return nil
+	if recoverable {
+		g.restart()
+	}
+	if !ready {
+		return nil
+	}
+	// The live gateway reads its own workspace. Never send keys over IPC.
+	err = g.sendSettings("provider", id)
+	if err == nil {
+		return nil
+	}
+	if _, rejected := err.(settingsRejected); !rejected {
+		return fmt.Errorf("本地配置已写入，%w", err)
+	}
+
+	// Restore this entry only. Keep unrelated edits made while the child
+	// validated the change, and never replace a newer version of this entry.
+	current, readErr := readProviders(work)
+	if readErr != nil || current[id] != entries[id] {
+		return fmt.Errorf("%w。无法确认本地配置是否已变化，未覆盖文件", err)
+	}
+	if exists {
+		current[id] = previous
+	} else {
+		delete(current, id)
+	}
+	if writeProviders(work, current) != nil {
+		return fmt.Errorf("%w。未能恢复原本地配置，请检查文件权限", err)
+	}
+	return err
 }

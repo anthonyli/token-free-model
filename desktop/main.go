@@ -11,7 +11,9 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -26,7 +28,10 @@ import (
 	"github.com/egoist/mygo/transfer"
 )
 
-const appName = "token-free-model"
+const (
+	appName     = "token-free-model" // Package, executable and configuration directory.
+	displayName = "TF"
+)
 
 //go:embed ui
 var frontend embed.FS
@@ -37,14 +42,19 @@ func main() {
 		log.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	g := &Gateway{last: map[string]any{"status": "starting"}, updates: newUpdater(ctx)}
-	mygo.App.SetName(appName)
+	g := &Gateway{last: map[string]any{"status": "starting"}, updates: newUpdater(ctx),
+		magpie: &magpieGroupSync{apply: syncMagpieGroups}}
+	mygo.App.SetName(displayName)
+	// MyGo would otherwise use the display name as its data directory.
+	if base, err := os.UserConfigDir(); err == nil {
+		mygo.App.SetPath(mygo.PathUserData, filepath.Join(base, appName))
+	}
 	mygo.Theme.SetSource(savedTheme())
 	mygo.SetFrontend(web)
 	mygo.Bind(g)
 	var worker sync.WaitGroup
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{Title: appName, URL: "/", Width: 1080, Height: 800, Maximized: true})
+		mygo.NewWindow(desktopWindowOptions())
 		worker.Go(func() { g.serve(ctx) })
 		if g.updates != nil {
 			worker.Go(g.updates.watch)
@@ -53,6 +63,7 @@ func main() {
 	err = mygo.App.Run()
 	cancel()
 	worker.Wait()
+	g.magpie.worker.Wait()
 	if g.updates != nil {
 		g.updates.finish()
 	}
@@ -61,17 +72,31 @@ func main() {
 	}
 }
 
+func desktopWindowOptions() mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title: displayName, URL: "/", Width: 1080, Height: 800, Maximized: true,
+		// Keep native controls and the accessible window title. MyGo reports
+		// their position to the page, including changes on full-screen entry.
+		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 38,
+		TrafficLightPosition: &mygo.Point{X: 14, Y: 12},
+	}
+}
+
 // Only exported methods are available to the embedded page.
 type Gateway struct {
-	updates              *desktopUpdater
-	mu                   sync.Mutex
-	last                 map[string]any
-	stdin                io.Writer
-	updateReady          chan bool
-	settingsMu           sync.Mutex
-	stop                 context.CancelFunc
-	restarting           bool
-	kiloOn, localNoKeyOn bool
+	updates         *desktopUpdater
+	magpie          *magpieGroupSync
+	mu              sync.Mutex
+	last            map[string]any
+	stdin           io.Writer
+	updateReady     chan bool
+	settingsSeq     uint64
+	pendingSettings *settingsRequest
+	pendingPlugins  map[string]chan pluginReply
+	settingsMu      sync.Mutex
+	stop            context.CancelFunc
+	restarting      bool
+	localNoKeyOn    bool
 }
 
 // Only start the replacement after the previous child has released its port.
@@ -83,9 +108,6 @@ func (g *Gateway) serve(ctx context.Context) {
 		g.stop, g.restarting = stop, false
 		g.mu.Unlock()
 		cmd, err := gatewayCommand(child)
-		if err == nil {
-			err = configureProviders(child, cmd)
-		}
 		if err == nil {
 			err = g.run(cmd)
 		}
@@ -111,6 +133,15 @@ func (g *Gateway) restart() {
 func (g *Gateway) Snapshot() map[string]any {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if m := g.magpie; m != nil && (m.running || len(m.pending) != 0) {
+		state := maps.Clone(g.last)
+		if m.running {
+			state["magpieGroupSync"] = "syncing"
+		} else {
+			state["magpieGroupSync"] = "failed"
+		}
+		return state
+	}
 	return g.last // Read-only. Every update replaces the entire map.
 }
 
@@ -133,13 +164,17 @@ func (g *Gateway) RefreshProvider(id string) error {
 }
 
 func (g *Gateway) SetKilo(enabled bool) error {
-	if g.Snapshot()["sessionKilo"] != true {
-		return errors.New("此来源由配置文件控制")
+	if !g.settingsMu.TryLock() {
+		return errors.New("正在处理其他设置，请稍后重试")
+	}
+	defer g.settingsMu.Unlock()
+	if g.Snapshot()["canToggleKilo"] != true {
+		return errors.New("当前无法在桌面端切换 Kilo")
 	}
 	if enabled {
-		return g.send("kilo-on")
+		return g.sendSettings("kilo", "on")
 	}
-	return g.send("kilo-off")
+	return g.sendSettings("kilo", "off")
 }
 
 func (g *Gateway) SetLocalNoKey(enabled bool) error {
@@ -157,20 +192,20 @@ func (g *Gateway) send(command string) error {
 	g.mu.Lock()
 	w := g.stdin
 	g.mu.Unlock()
+	err := writeCommand(w, command)
+	if err == nil && (command == "local-no-key-on" || command == "local-no-key-off") {
+		g.mu.Lock()
+		g.localNoKeyOn = command == "local-no-key-on"
+		g.mu.Unlock()
+	}
+	return err
+}
+
+func writeCommand(w io.Writer, command string) error {
 	if w == nil {
 		return errors.New("网关尚未启动")
 	}
 	_, err := io.WriteString(w, command+"\n")
-	if err == nil {
-		g.mu.Lock()
-		switch command {
-		case "kilo-on", "kilo-off":
-			g.kiloOn = command == "kilo-on"
-		case "local-no-key-on", "local-no-key-off":
-			g.localNoKeyOn = command == "local-no-key-on"
-		}
-		g.mu.Unlock()
-	}
 	return err
 }
 
@@ -184,8 +219,8 @@ func (g *Gateway) CopyBaseURL() error {
 }
 
 // Only import the loopback endpoint published by --desktop. The WebView
-// cannot supply a URL or a key, and only Magpie receives the deep link.
-func magpieImportURL(state map[string]any) (string, error) {
+// cannot supply a URL or a key for application imports.
+func localGatewayAddress(state map[string]any) (string, error) {
 	address, _ := state["baseURL"].(string)
 	u, err := url.Parse(address)
 	if state["status"] != "ready" || err != nil || address != "http://127.0.0.1:"+u.Port()+"/v1" {
@@ -194,17 +229,86 @@ func magpieImportURL(state map[string]any) (string, error) {
 	if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
 		return "", errors.New("本机网关端口无效")
 	}
+	return address, nil
+}
+
+func magpieImportURL(state map[string]any) (string, error) {
+	address, err := localGatewayAddress(state)
+	if err != nil {
+		return "", err
+	}
 	params := url.Values{
-		"name":   {appName},
-		"id":     {appName},
-		"chat":   {address},
-		"models": {"auto"},
+		"name": {appName},
+		"id":   {appName},
+		"chat": {address},
 	}
 	if state["localNoKey"] == true {
+		// Magpie 0.1.6343 only exposes the first 24 discovered models by
+		// default. Pick the gateway's actual chat IDs, including its routes.
+		ids, err := magpieModelIDs(address)
+		if err != nil {
+			return "", err
+		}
+		params.Set("models", strings.Join(ids, ","))
 		// Some clients require a non-empty field even on local-only gateways.
 		params.Set("key", "local")
 	}
+	// With authentication, only Magpie knows which key the user will enter.
+	// Leave discovery to that key instead of disclosing other groups.
 	return "magpie://import?" + strings.ReplaceAll(params.Encode(), "+", "%20"), nil
+}
+
+// Ask only the validated loopback address, on demand. The snapshot also
+// contains media-only and unavailable models which don't belong in chat.
+func localChatIDs(address string) ([]string, error) {
+	client := &http.Client{
+		Timeout:       3 * time.Second,
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	unavailable := errors.New("无法读取本机模型目录，请检查网关状态后重试")
+	res, err := client.Get(address + "/models")
+	if err != nil {
+		return nil, unavailable
+	}
+	defer res.Body.Close()
+	var catalog struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&catalog) != nil {
+		return nil, unavailable
+	}
+	ids := make([]string, 0, len(catalog.Data))
+	for _, item := range catalog.Data {
+		if item.ID != "" && !strings.ContainsAny(item.ID, "\r\n\x00") {
+			ids = append(ids, item.ID)
+		}
+	}
+	if len(ids) == 0 || ids[0] != "auto" {
+		return nil, unavailable
+	}
+	return ids, nil
+}
+
+// Magpie accepts up to 200 comma-separated selections. The gateway
+// puts auto and group aliases before individual models.
+func magpieModelIDs(address string) ([]string, error) {
+	ids, err := localChatIDs(address)
+	if err != nil {
+		return nil, err
+	}
+	selected := ids[:0]
+	for _, id := range ids {
+		if !strings.Contains(id, ",") {
+			selected = append(selected, id)
+			if len(selected) == 200 {
+				break
+			}
+		}
+	}
+	return selected, nil
 }
 
 func (g *Gateway) AddToMagpie() error {
@@ -246,16 +350,13 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 	}
 	g.mu.Lock()
 	g.stdin = in
-	kilo, noKey := g.kiloOn, g.localNoKeyOn
+	noKey := g.localNoKeyOn
 	g.mu.Unlock()
-	// A provider change stays in the same desktop session. The child still
-	// checks whether each temporary switch is permitted by its configuration.
-	if kilo {
-		_, _ = io.WriteString(in, "kilo-on\n")
-	}
+	// Only local authentication is session-scoped. The child loads Kilo from disk.
 	if noKey {
 		_, _ = io.WriteString(in, "local-no-key-on\n")
 	}
+	keyless := false
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(nil, 8<<20)
 	for scanner.Scan() {
@@ -264,6 +365,23 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 			continue
 		}
 		switch state["status"] {
+		case "plugin-result", "plugin-error":
+			id, _ := state["requestID"].(string)
+			reply := pluginReply{result: state["result"]}
+			if state["status"] == "plugin-error" {
+				message, _ := state["message"].(string)
+				reply.err = errors.New(cmp.Or(message, "插件操作失败"))
+			}
+			g.finishPlugin(id, reply)
+		case "groups-saved", "groups-error", "provider-saved", "provider-error", "kilo-saved", "kilo-error":
+			kind, result, _ := strings.Cut(state["status"].(string), "-")
+			id, _ := state["requestID"].(string)
+			var err error
+			if result == "error" {
+				message, _ := state["message"].(string)
+				err = settingsRejected(cmp.Or(message, "网关拒绝了本次设置"))
+			}
+			g.finishSettings(kind, id, err)
 		case "update-ready", "update-busy":
 			g.mu.Lock()
 			if g.updateReady != nil {
@@ -273,10 +391,24 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 			g.mu.Unlock()
 		case "ready", "error":
 			g.publish(state)
+			// Only check on the first usable snapshot or when local access is
+			// unlocked, not on every periodic report or inference request.
+			if !keyless && state["localNoKey"] == true {
+				g.recoverMagpieGroups(state)
+			}
+			keyless = state["localNoKey"] == true
 		}
 	}
 	g.mu.Lock()
 	g.stdin = nil
+	for _, reply := range g.pendingPlugins {
+		close(reply)
+	}
+	g.pendingPlugins = nil
+	if g.pendingSettings != nil {
+		close(g.pendingSettings.reply)
+		g.pendingSettings = nil
+	}
 	if g.updateReady != nil {
 		close(g.updateReady)
 		g.updateReady = nil
@@ -396,6 +528,10 @@ func gatewayCommand(ctx context.Context) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	work, err = filepath.Abs(work)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(work, 0700); err != nil {
 		return nil, err
 	}
@@ -417,20 +553,32 @@ func gatewayCommand(ctx context.Context) (*exec.Cmd, error) {
 			if err != nil || !supported(name, string(output)) {
 				continue
 			}
-			args := []string{"--env-file-if-exists=.env"}
+			// The gateway and CLI share a workspace loader. Keep the runtime
+			// from preloading a different .env ahead of that loader.
+			var args []string
 			if name == "bun" {
 				args = []string{"--no-install", "--no-env-file"}
-				if _, err := os.Stat(filepath.Join(work, ".env")); err == nil {
-					args[1] = "--env-file=.env"
-				}
 			}
 			cmd := exec.CommandContext(ctx, binary, append(args, script, "--desktop")...)
 			cmd.Dir = work
 			cmd.Env = append(cmd.Environ(), proxyEnv(ctx)...)
+			cmd.Env = append(cmd.Env, "TOKEN_FREE_MODEL_HOME="+work, "PATH="+gatewayPath(binary, os.Getenv("PATH")))
 			return cmd, nil
 		}
 	}
 	return nil, errors.New("请安装 Node.js 22.15+ 或 Bun 1.4.5+，然后重新打开应用")
+}
+
+// Finder's PATH often excludes npm. Prefer the runtime we just verified,
+// including for npm's /usr/bin/env node shebang.
+func gatewayPath(binary, path string) string {
+	dirs := []string{filepath.Dir(binary)}
+	for _, dir := range filepath.SplitList(path) {
+		if filepath.IsAbs(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return strings.Join(append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"), string(os.PathListSeparator))
 }
 
 func supported(name, output string) bool {
