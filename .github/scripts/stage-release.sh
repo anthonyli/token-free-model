@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Only tag pushes stage packages. All other builds die with their hosted runner.
+set -euo pipefail
+[[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]
+tag=$GITHUB_REF_NAME
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+version=${tag#v}
+export GH_REPO="$GITHUB_REPOSITORY"
+title="TF $tag · 上传中"
+test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+
+if [[ "$1" == npm ]] && ! gh release view "$tag" >/dev/null 2>&1; then
+  gh release create "$tag" --verify-tag --draft --title "$title" \
+    --notes "$(cat dist/npm/RELEASE_NOTES.md)" --generate-notes
+fi
+
+# A retry may repair an interrupted upload, never replace a reviewed build.
+current=$(gh release view "$tag" --json isDraft,name,assets \
+  --jq 'select(.isDraft and ([.assets[].name | endswith(".json")] | any | not)) | .name')
+if [[ "$current" != "$title" ]]; then
+  echo "::error::Refusing to overwrite a completed draft or published release."
+  exit 1
+fi
+
+case "$1" in
+  npm)
+    gh release upload "$tag" --clobber dist/npm/BUILD-INFO.txt "dist/npm/token-free-model-$version.tgz"
+    ;;
+  macos)
+    base="dist/installers/$version/TFM-$version-macos-$2"
+    gh release upload "$tag" --clobber "$base.dmg" "$base.zip"
+    ;;
+  finish)
+    # Re-read the actual draft, then lock the title before local signing.
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    gh release download "$tag" --dir "$dir"
+    cd "$dir"
+    grep -Fxq "Commit $GITHUB_SHA" BUILD-INFO.txt
+    files=(BUILD-INFO.txt "token-free-model-$version.tgz")
+    for arch in arm64 amd64; do
+      base="TFM-$version-macos-$arch"
+      files+=("$base.dmg" "$base.zip")
+    done
+    sha256sum "${files[@]}" > SHA256SUMS
+    cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+    gh release upload "$tag" --clobber SHA256SUMS
+    gh release edit "$tag" --draft --title "TF $tag · 待签名构建"
+    ;;
+  *) exit 1 ;;
+esac

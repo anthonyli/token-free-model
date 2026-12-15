@@ -1,0 +1,36 @@
+name: TF checks and macOS installers
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Mac architecture to verify
+        type: choice
+        options: [all, arm64, amd64]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tf-installers-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    uses: ./.github/workflows/build.yml
+    with:
+      target: ${{ inputs.target || 'all' }}
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build.yml
+    with:
+      stage: true

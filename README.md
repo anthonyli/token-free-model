@@ -2,18 +2,35 @@
 
 # token-free-model · Token 自由
 
+**简体中文** · [English](README_EN.md)
+
 **一个 API，统一调用本地模型和云端免费模型。**
 
-把应用里的模型名设为 `auto`。当一个渠道额度用完、被限流或暂时不可用时，TF 会尝试下一个能处理这次请求的模型。应用里的地址和模型名都不用改。
+把常用的 AI 应用接入 TF，模型名设为 `auto`。当一个渠道额度用完、被限流或暂时不可用时，TF 会尝试下一个已启用且能处理这次请求的免费模型。你可以留在原来的应用里继续聊，无需改地址或模型名。
 
-[命令行](#命令行快速开始) · [Node.js SDK](#nodejs-sdk) · [模型选择](#选择模型) · [常见问题](#常见问题) · [使用指南](#使用指南)
+[下载 macOS 版](https://github.com/anthonyli/token-free-model/releases) · [桌面端入门](#macos-桌面端) · [命令行](#命令行快速开始) · [Node.js SDK](#nodejs-sdk) · [模型选择](#选择模型) · [常见问题](#常见问题) · [使用指南](#使用指南)
 
-需要 **Node.js 22.15+**。CLI 和 SDK 在同一个 npm 包里，按使用场景选一种安装方式即可。
+![TF 桌面端的免费渠道页面，按平台列出已启用的文本、图片、视频和音频模型](assets/screenshots/desktop.png)
+
+*macOS 桌面端实景，渠道和模型使用演示数据。*
+
+桌面端目前仅支持 macOS。命令行、SDK 和 HTTP 服务均可独立使用，无需安装桌面端。CLI 和 SDK 在同一个 npm 包里，需要 **Node.js 22.15+**。
 
 | 你想做什么 | 安装方式 | 怎么调用 |
 | --- | --- | --- |
-| 让现有 AI 客户端使用 TF | `npm install -g token-free-model` | 运行 `tfm start`，客户端连接本机 API |
+| 在 Mac 上用图形界面管理模型 | [安装桌面端](#macos-桌面端) | 在「应用接入」复制地址，或将 TF 导入 Magpie 或 CC Switch |
+| 从命令行启动本机网关 | `npm install -g token-free-model` | 运行 `tfm start`，让已有 AI 客户端连接本机 API |
 | 给 Node.js 或 Next.js 后端加上模型切换 | `npm install token-free-model` | 在服务端调用 `createGateway()`，无需另开端口 |
+| 让多个应用共用 HTTP 服务 | [独立部署](docs/server-plan.md) 或 [Docker](deploy/README.md) | 按产品分配密钥、模型权限和用量上限 |
+
+## macOS 桌面端
+
+1. 安装 **Node.js 22.15+**。桌面端也可使用 Bun 1.4.5+。
+2. 在 [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) 查找适合这台 Mac 的 `.dmg`。Apple 芯片选 `arm64`，Intel 芯片选 `amd64`。打开磁盘映像，把 TF 拖入「应用程序」后启动。若暂无匹配的安装包，可按[桌面端指南](docs/desktop.md)从源码构建。
+3. 在「免费渠道」选择服务商。以 OpenRouter 为例，点「填入 Key」，粘贴密钥后选「保存并启用」，再到「模型目录」查看可用模型。要在额度用尽时自动切换，请启用至少两个能处理同类任务、额度独立的来源。
+4. 保持 TF 运行，在「应用接入」复制本机 API 地址，粘贴到兼容 OpenAI 的客户端，把模型名设为 `auto`。也可以[将 TF 导入 Magpie](docs/desktop.md#添加到-magpie) 或[通过 CC Switch 接入 WorkBuddy 等应用](docs/desktop.md#接入-cc-switch)。
+
+桌面端不会自动探测本地推理服务。使用 Ollama 或 LM Studio 时，请按[配置指南](docs/configuration.md)设置服务地址。
 
 ## 命令行快速开始
 
@@ -30,7 +47,7 @@ tfm offers
 
 在自己的电脑上打开一个空目录。以下两种方式任选一种，命令适用于 macOS 和 Linux。
 
-**已经在本机运行 Ollama 或 LM Studio**，直接启动 TF。命令行会自动探测这两种服务的默认端口。
+**已经在本机运行 Ollama 或 LM Studio**，直接启动 TF。命令行默认探测 Ollama 的 `11434` 端口和 LM Studio 的 `1234` 端口。
 
 ```sh
 tfm start
@@ -97,6 +114,7 @@ CLI 和 SDK 默认读取当前工作目录的 `.tfm/`。要复用其他目录的
 | --- | --- |
 | `auto` | 在已启用、满足任务要求且有可用额度的模型间切换 |
 | `auto-local` | 只选本地来源。请另行确认本地服务没有向云端转发 |
+| `group/chat`、`group/vision`、`group/image` | 分别用于日常对话、识图和[生成图片](docs/api.md#接口列表)，只在同用途模型中选择 |
 | `group/code`、`group/reasoning` | 只在编程或推理模型中选择 |
 | `服务商/模型ID` | 固定使用指定模型，失败时不换模型 |
 
@@ -127,6 +145,6 @@ TF 会跳过不符合免费条件的模型。赠额、试用期限和超额计�
 | 开发应用 | [HTTP 接口与路由分组](docs/api.md) · [Next.js 与共享额度](docs/pageon-next.md) |
 | 让多个产品共用网关 | [产品密钥与模型权限](docs/server-plan.md) · [Docker 部署](deploy/README.md) |
 
-[从源码运行与构建](docs/roadmap.md) · [项目仓库](https://github.com/anthonyli/token-free-model)
+[从源码运行与构建](docs/roadmap.md#从源码运行) · [发布指南](docs/releasing.md) · [项目仓库](https://github.com/anthonyli/token-free-model)
 
 项目代码采用 [Apache-2.0](LICENSE) 许可。模型、账号和免费额度的使用范围以各服务商的条款为准。[第三方声明](THIRD_PARTY_NOTICES)

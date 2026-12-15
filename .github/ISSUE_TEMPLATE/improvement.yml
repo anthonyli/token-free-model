@@ -1,0 +1,71 @@
+name: 体验与功能改进
+description: 说明 TF 的使用场景、当前阻碍、期望效果和验收标准。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        标题写清使用场景和希望达成的结果，例如「在模型目录里按分组筛选可用模型」。
+        已确认的功能错误请使用「缺陷报告」。
+        **提交前请脱敏**，检查截图和日志，隐去密钥、令牌、账号、会话 ID 和私人对话。请勿上传 `.env` 或整个 `.tfm/` 目录。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 用户场景与问题
+      description: 谁在用 TF 完成什么任务？目前最费力或容易出错的是哪一步？
+    validations:
+      required: true
+  - type: textarea
+    id: baseline
+    attributes:
+      label: 版本与环境
+      description: 提供固定版本或提交 SHA。未知信息可写「未知」。
+      placeholder: |
+        TF 版本或提交 SHA
+        接入方式（桌面端、CLI、SDK、HTTP 服务或插件）
+        相关系统、客户端或运行时版本
+    validations:
+      required: true
+  - type: textarea
+    id: walkthrough
+    attributes:
+      label: 复查步骤、现状与预期
+      description: 用虚构数据给出最短操作流程，说明当前做法和希望得到的结果。
+      placeholder: |
+        前置条件和操作步骤
+        当前体验或临时解决办法
+        希望改进后的体验
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 已执行验证与边界
+      description: 区分亲自观察的现象、用户反馈和待验证的推测。尚未验证可注明。
+      placeholder: |
+        已检查的场景、实际结果和证据
+        仍待确认的假设或未覆盖的环境
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案与取舍
+      description: 如有方案，请说明具体改动、替代方案和需要保留的行为。
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 用未勾选的清单列出别人也能检查的结果。
+      placeholder: |
+        - [ ] 在指定入口执行操作后，可以看到或得到什么？
+        - [ ] 没有可用模型或请求失败时，如何提示？
+        - [ ] 哪些现有配置或调用方式仍应正常工作？
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: 去重与关联
+      description: 请搜索已有 Issue 和 PR，含已关闭的记录。写出实际搜索词、相关编号及区别，尚未核对可注明。
+    validations:
+      required: true

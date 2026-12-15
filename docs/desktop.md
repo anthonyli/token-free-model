@@ -6,6 +6,8 @@
 
 ## 在 Mac 上运行
 
+如果 [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) 已提供安装包，Apple 芯片下载 `arm64.dmg` 结尾的版本，Intel Mac 下载 `amd64.dmg` 结尾的版本。先安装 Node.js 22.15+ 或 Bun 1.4.5+，打开 DMG，将 TF 拖入「应用程序」。
+
 在 macOS 上安装 Go 1.27.3+ 后，在源码根目录执行 `npm run desktop:build`，再打开 `dist/token-free-model.app`。MyGo 负责桌面窗口，网关复用电脑上的 Node.js 22.15+ 或 Bun 1.4.5+。应用采用临时签名，没有经过 Apple 公证。在项目的 dist 目录中运行时，应用使用项目根目录下的 `.tfm/`。移到其他位置则默认使用 `~/Library/Application Support/token-free-model/.tfm/`。要让 CLI 或 SDK 读取安装版配置，请把 `TOKEN_FREE_MODEL_HOME` 设为 `$HOME/Library/Application Support/token-free-model`。应用不会打包密钥或模型文件。
 
 启动时窗口最大化到当前屏幕的可用区域。点击顶部的网关状态可展开完整 API 地址，点击复制图标即可复制。面板中的「应用接入」可打开接入设置。
@@ -119,6 +121,8 @@ tfm plugin sources
 
 启动时和之后每 30 分钟检查 GitHub 正式版，每 4 秒检查本机打包结果。两者都有新版时使用构建号较高的版本，同号优先本机包。默认在后台下载在线更新，标题栏右侧显示下载进度，准备好后显示「更新并重启」。窄窗口下仅显示圆圈上箭头。点击后校验、安装并重启，正在处理模型请求时需等请求结束。首次从没有更新按钮的旧版升级，请退出旧版并打开新应用。
 
-在「应用接入」关闭「自动下载更新」后，发现新版本就会显示按钮，点击才下载。启动桌面应用时可通过进程环境变量 `TFM_UPDATES_OFFLINE=1` 仅检查本机构建。此开关独立于模型目录同步。
+应用安装更新并重启成功后，会清理本次自动下载的 ZIP。手动下载的 DMG 由你自行保管或删除。在「应用接入」关闭「自动下载更新」后，发现新版本就会显示按钮，点击才下载。启动桌面应用时可通过进程环境变量 `TFM_UPDATES_OFFLINE=1` 仅检查本机构建。此开关独立于模型目录同步。
 
-再次运行 `npm run desktop:build` 会生成本机更新。支持更新的 `dist/token-free-model.app` 正在运行时，构建脚本会保留它，点击「更新并重启」才替换。发布维护者可用 `npm run desktop:release` 在 `dist/releases/<版本>/` 生成当前架构的 ZIP 和 Ed25519 签名清单。私钥文件由 `TFM_RELEASE_KEY` 指定，默认位于 `~/.config/token-free-model/release.pem`，须与 `desktop/release.pub` 匹配。构建不会自动发布。发布时将两份文件原样附到 `v<版本>` 正式 Release，客户端会跳过草稿、预发布和缺少匹配附件的版本。
+再次运行 `npm run desktop:build` 会生成本机更新。支持更新的 `dist/token-free-model.app` 正在运行时，构建脚本会保留它，点击「更新并重启」才替换。
+
+维护者请按[构建与发布指南](releasing.md)推送标签、检查双架构安装包并签署 Release 草稿里的 ZIP。客户端会跳过草稿、预发布和缺少匹配附件的版本。单独在本机构建并签署当前架构的更新包，仍可使用 `npm run desktop:release`，产物位于 `dist/releases/<版本>/`。此命令会同时生成本机更新，请勿用它重新打包已有草稿。

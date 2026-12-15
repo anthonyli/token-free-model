@@ -80,6 +80,12 @@ done
 codesign --force --sign - "$stage/$name.app"
 codesign --verify --strict "$stage/$name.app"
 
+# Packaging for distribution must not replace a local app or queue an update.
+if [ "${1:-local}" = package ]; then
+  ./installer.sh package "$stage" "$arch" "$version"
+  exit 0
+fi
+
 target="../dist/$name.app"
 if [ -d "$target" ]; then
   [ "$(plutil -extract CFBundleIdentifier raw -o - "$target/Contents/Info.plist")" = "$id" ] || {

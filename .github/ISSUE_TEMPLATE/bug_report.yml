@@ -1,0 +1,70 @@
+name: 缺陷报告
+description: 记录 TF 的异常行为、最小复现步骤和实际验证范围。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        标题写清触发条件和异常现象，例如「渠道返回 429 后，auto 未切换到可用模型」。
+        **提交前请脱敏**，检查截图和日志，隐去密钥、令牌、账号、会话 ID 和私人对话。请勿上传 `.env` 或整个 `.tfm/` 目录。
+        不清楚的内容可写「未知」或「未验证」。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题与影响
+      description: 哪个操作出了问题？多久发生一次？影响了什么？
+    validations:
+      required: true
+  - type: textarea
+    id: baseline
+    attributes:
+      label: 版本与环境
+      description: 提供固定版本或提交 SHA。如已定位源码，请附固定提交的文件和行号链接。
+      placeholder: |
+        TF 版本或提交 SHA、对照版本（如有）
+        接入方式（桌面端、CLI、SDK、HTTP 服务或插件）
+        系统、芯片架构、Node.js 或 Bun 版本（如适用）
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 最小复现
+      description: 用虚构数据列出可重复的步骤或命令。若无法稳定复现，请说明已尝试的操作。
+      placeholder: |
+        1. 启用哪些渠道，选择哪个模型或分组？
+        2. 如何发起请求？是否开启流式输出？
+        3. 哪一步出现异常？
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 预期与实际结果
+      description: 可附脱敏截图或关键输出。涉及路由时，可提供 HTTP 状态码、X-Gateway-Provider 和 X-Gateway-Model。
+      placeholder: |
+        预期结果
+        实际结果与证据
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: 已执行验证与边界
+      description: 区分源码分析、模拟渠道测试和真实调用。只记录实际做过的验证。
+      placeholder: |
+        已执行的检查、次数和结果
+        未覆盖的环境或仍待确认的情况
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: 修复建议与回归测试
+      description: 如有建议，请说明依据、需保留的行为和回归测试的通过条件。
+  - type: textarea
+    id: related
+    attributes:
+      label: 去重核对
+      description: 请搜索已有 Issue 和 PR，含已关闭的记录。写出实际搜索词、相关编号及区别，尚未核对可注明。
+    validations:
+      required: true

@@ -1,0 +1,102 @@
+name: Verify TF packages
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: all
+      stage:
+        type: boolean
+        default: false
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Check version and test the gateway
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected v$version from package.json"
+            exit 1
+          fi
+          npm run check
+          npm test
+      - name: Pack and test the CLI and SDK offline
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          mkdir -p dist/npm
+          npm pack --ignore-scripts --pack-destination dist/npm
+          printf 'TF %s\nCommit %s\n' "$version" "$GITHUB_SHA" > dist/npm/BUILD-INFO.txt
+          sed "s/X.Y.Z/$version/g" .github/RELEASE_TEMPLATE.md > dist/npm/RELEASE_NOTES.md
+          trial="$RUNNER_TEMP/tf-test"
+          npm install --prefix "$trial" --offline --ignore-scripts --no-audit --no-fund "./dist/npm/token-free-model-$version.tgz"
+          cd "$trial"
+          test -s node_modules/token-free-model/README_EN.md
+          test -s node_modules/token-free-model/assets/screenshots/desktop.png
+          node_modules/.bin/tfm offers > /dev/null
+          node --input-type=module -e "import { createGateway } from 'token-free-model'; if (typeof createGateway !== 'function') process.exit(1)"
+      - name: Summarize the CLI and SDK
+        run: |
+          cat dist/npm/BUILD-INFO.txt >> "$GITHUB_STEP_SUMMARY"
+          wc -c dist/npm/*.tgz >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage the CLI and SDK on the release draft
+        if: inputs.stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/stage-release.sh npm
+
+  macos:
+    needs: gateway
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.target == 'arm64' && '["arm64"]' || inputs.target == 'amd64' && '["amd64"]' || '["arm64","amd64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Test desktop and verify the mounted installer
+        run: |
+          test "$(go env GOARCH)" = "${{ matrix.arch }}"
+          (cd desktop && go test -count=1 ./...)
+          npm run desktop:package
+          git diff --exit-code
+          version=$(node -p 'require("./package.json").version')
+          wc -c "dist/installers/$version/"* >> "$GITHUB_STEP_SUMMARY"
+      - name: Stage the verified DMG and ZIP on the release draft
+        if: inputs.stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/stage-release.sh macos "${{ matrix.arch }}"
+
+  finalize:
+    if: inputs.stage
+    needs: macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify both architectures and freeze the draft for local signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/stage-release.sh finish
