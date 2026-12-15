@@ -5,6 +5,9 @@ on:
       target:
         type: string
         default: all
+      native_arm64:
+        type: boolean
+        default: false
       stage:
         type: boolean
         default: false
@@ -60,7 +63,8 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(inputs.target == 'arm64' && '["arm64"]' || inputs.target == 'amd64' && '["amd64"]' || '["arm64","amd64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    # Both targets use pure Go. Keep the default independent of arm64 runner capacity.
+    runs-on: ${{ matrix.arch == 'arm64' && inputs.native_arm64 && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -74,13 +78,22 @@ jobs:
           go-version-file: desktop/go.mod
           cache-dependency-path: desktop/go.sum
       - name: Test desktop and verify the mounted installer
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          test "$(go env GOARCH)" = "${{ matrix.arch }}"
-          (cd desktop && go test -count=1 ./...)
-          npm run desktop:package
+          host=$(go env GOARCH)
+          echo "macOS host $host → target $TARGET_ARCH" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$host" == "$TARGET_ARCH" ]]; then
+            (cd desktop && go test -count=1 ./...)
+          else
+            test "$host:$TARGET_ARCH" = amd64:arm64
+            (cd desktop && CGO_ENABLED=0 GOARCH=arm64 go test -c -o "$RUNNER_TEMP/desktop.test" .)
+            test "$(lipo -archs "$RUNNER_TEMP/desktop.test")" = arm64
+          fi
+          GOARCH="$TARGET_ARCH" npm run desktop:package
           git diff --exit-code
           version=$(node -p 'require("./package.json").version')
-          wc -c "dist/installers/$version/"* >> "$GITHUB_STEP_SUMMARY"
+          wc -c "dist/installers/$version/"* | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Stage the verified DMG and ZIP on the release draft
         if: inputs.stage
         env:

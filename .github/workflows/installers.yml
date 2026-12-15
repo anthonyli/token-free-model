@@ -12,6 +12,10 @@ on:
         type: choice
         options: [all, arm64, amd64]
         default: all
+      native_arm64:
+        description: Run arm64 tests on Apple silicon (subject to runner availability)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +30,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       target: ${{ inputs.target || 'all' }}
+      native_arm64: ${{ inputs.native_arm64 || false }}
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
