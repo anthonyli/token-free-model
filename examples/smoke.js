@@ -2,8 +2,11 @@ import { createGateway } from '../src/index.js';
 import config from './agnes.config.json' with { type: 'json' };
 import { loadWorkspace } from '../src/workspace.js';
 
-const { env } = loadWorkspace();
+const { env, config: workspace } = loadWorkspace();
 if (!env.AGNES_API_KEY) throw new Error('请先在 TF 配置 Agnes 密钥，此脚本会发送少量真实请求');
+const current = workspace.providers.find(p => p.id === 'agnes' && p.kind === 'agnes' && !p.catalogOnly);
+if (!current) throw new Error('请先启用 Agnes 国际站');
+config.providers[0].freeKeyHash = current.freeKeyHash;
 const gateway = await createGateway({ ...config, refreshIntervalMs: 0, requestTimeoutMs: 60_000, attemptTimeoutMs: 15_000, firstTokenTimeoutMs: 15_000 }, {
   env,
   onEvent: (event) => console.log(JSON.stringify(event)),

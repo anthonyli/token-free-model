@@ -51,27 +51,38 @@ export function invalidMedia() {
   return new GatewayError('上游未返回有效的任务结果', { status: 502, code: 'invalid_upstream_response' });
 }
 
+const validJobID = id => typeof id === 'string' && /^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,255}$/.test(id);
+
 // Polling is bound to the original caller and provider. Never follow a URL
 // supplied by an upstream or resend a generation prompt just to check status.
 export class VideoJobs {
   #jobs = new Map();
 
-  register(reply, providerID, clientId, account, modelID) {
-    if (reply.id == null) return reply;
-    if (typeof reply.id !== 'string' || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,255}$/.test(reply.id)) throw invalidMedia();
+  register(reply, providerID, clientId, account, modelID, pollByVideoID = false) {
+    const videoID = pollByVideoID ? reply.video_id : undefined;
+    if (!pollByVideoID && reply.id == null) return reply;
+    if (!validJobID(reply.id)) throw invalidMedia();
+    if (pollByVideoID && (!validJobID(videoID) || (reply.task_id != null && reply.task_id !== reply.id))) throw invalidMedia();
     const id = randomUUID();
     const now = Date.now();
     for (const [key, job] of this.#jobs) {
       if (job.expires > now && this.#jobs.size < 4096) break;
       this.#jobs.delete(key);
     }
-    this.#jobs.set(id, { providerID, clientId, account, modelID, upstreamID: reply.id, expires: now + 86_400_000 });
+    this.#jobs.set(id, { providerID, clientId, account, modelID, upstreamID: reply.id, videoID, expires: now + 86_400_000 });
     return this.present(id, reply);
   }
 
   present(id, reply) {
     const path = '/v1/videos/' + id;
     const data = { ...reply, id, polling_url: path };
+    const job = this.#jobs.get(id);
+    if (job?.videoID) {
+      if ((data.task_id != null && data.task_id !== job.upstreamID) ||
+          (data.video_id != null && data.video_id !== job.videoID)) throw invalidMedia();
+      delete data.task_id;
+      delete data.video_id;
+    }
     if (Array.isArray(data.unsigned_urls)) {
       data.unsigned_urls = data.unsigned_urls.map((_, i) => path + '/content?index=' + i);
     }

@@ -16,7 +16,8 @@ test('目录同步自动更新内置成员，保留已保存的副本和 auto �
     providers: [{ id: 'local', kind: 'local', baseURL: 'http://127.0.0.1:9999/v1' },
       { id: 'cloud', baseURL: 'https://example.invalid/v1', free: true, models: ['m'] }],
     auto: ['cloud/m', 'local/second'], groups: { saved: ['local/second'] },
-  }, { fetch: async () => Response.json({ data: rows }) });
+  }, { fetch: async url => Response.json({ data: new URL(url).hostname === 'example.invalid'
+    ? [{ id: 'm', free: true }] : rows }) });
   t.after(() => gateway.close());
   const members = id => gateway.builtinGroups().find(route => route.id === id).members;
   assert.deepEqual(members('auto'), ['cloud/m','local/second']);

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { normalizeConfig } from '../src/config.js';
 import { startGatewayServer } from '../src/index.js';
-import { provider } from './helpers.js';
+import { productFixture, provider } from './helpers.js';
 
 const env = { PAGEON_KEY: 'pageon-test-key', OTHER_KEY: 'other-test-key' };
 const groups = { 'pageon-text': ['a/m', 'b/n'], other: ['b/n'], hidden: ['c/m'] };
@@ -18,15 +18,16 @@ const messages = [{ role: 'user', content: 'hello' }];
 
 async function fixture(t, { failures = [], config = {}, options = {} } = {}) {
   const calls = [], reads = [];
-  const running = await startGatewayServer({
+  const running = await startGatewayServer(productFixture(t, {
     providers, groups, server, cooldownMs: 1, routing: { waitMs: 0, maxTotalAttempts: 3 }, ...config,
-  }, {
+  }), {
     env, ...options,
     fetch: async (url, request) => {
       const id = new URL(url).hostname.split('.')[0];
       if (url.endsWith('/models')) {
         reads.push(id);
-        return Response.json({ data: [{ id: 'm' }] });
+        const upstream = (config.providers ?? providers).find(p => p.id === id);
+        return Response.json({ data: upstream.models.map(m => ({ id: m.id ?? m, free: upstream.free })) });
       }
       const body = JSON.parse(request.body);
       calls.push(`${id}/${body.model}`);

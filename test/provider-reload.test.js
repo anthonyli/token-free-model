@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { bodyOf, deferred, reply, upstream } from './helpers.js';
 
 const bin = fileURLToPath(new URL('../bin/server.js', import.meta.url));
+const catalog = new URL('./fixtures/workspace-catalog.mjs', import.meta.url);
 const groups = { writing: ['groq/org/first', 'local/m'] };
 const groq = { key: 'private-test-groq', models: 'org/first', daily: '7' };
 const gemini = { key: 'private-test-gemini', models: 'stable', daily: '9' };
@@ -35,8 +36,8 @@ async function fixture(t, providers) {
   await mkdir(dir, { mode: 0o700 });
   await write(providers);
   await writeFile(join(dir, 'groups.local.json'), JSON.stringify(groups));
-  const args = [bin, '--desktop'];
-  if (process.versions.bun) args.unshift('--no-env-file');
+  const args = process.versions.bun ? ['--no-env-file', '--preload', fileURLToPath(catalog)] : ['--import', catalog.href];
+  args.push(bin, '--desktop');
   const child = spawn(process.execPath, args, { cwd, env: {
     HOME: cwd, TMPDIR: cwd, PORT: '0', PUBLIC_CATALOG: '0', GATEWAY_API_KEY: 'private-test-gateway',
     OLLAMA_BASE_URL: 'off', LMSTUDIO_BASE_URL: 'off', LOCAL_BASE_URL: local,
@@ -74,6 +75,13 @@ async function fixture(t, providers) {
     assert.equal(msg.status, 'provider-saved');
     assert.equal(msg.requestID, requestID);
     assert.ok(state, '保存确认前应该先收到新快照');
+    // Saving acknowledges the new account before its price check completes.
+    while (state.syncingProviders.includes('groq')) {
+      assert.deepEqual(state.syncingProviders, ['groq']);
+      assert.deepEqual(source(state, 'groq').enabledModels, []);
+      state = await next();
+      assert.equal(state.status, 'ready');
+    }
     assert.equal(state.baseURL, initial.baseURL);
     assert.deepEqual(state.syncingProviders, []);
     assert.deepEqual(state.groups, groups);

@@ -84,6 +84,7 @@ export function visibleSources(gateway) {
     const visible = new Set([...source.enabledModels, ...source.mediaModels, ...(source.catalogModels ?? [])]);
     return {
       ...source,
+      ...(source.directOnly && { directOnly: source.directOnly.filter(id => visible.has(id)) }),
       modelTypes: modelTypes.filter(m => visible.has(m.id)),
       modelDetails: modelDetails.filter(m => visible.has(m.id)),
     };
@@ -96,6 +97,9 @@ export async function showModels(config, env, catalog) {
     const sources = visibleSources(gateway);
     const output = catalog ? sources.map((source) => ({
       provider: source.provider, configured: !source.catalogOnly,
+      ...(source.priceStatus && { priceStatus: source.priceStatus }),
+      ...(source.freeQuota && { freeQuota: source.freeQuota }),
+      ...(source.allowance && { allowance: true }), ...(source.directOnly && { directOnly: source.directOnly }),
       models: source.catalogModels ?? [...new Set([...source.enabledModels, ...source.mediaModels])],
       modelTypes: source.modelTypes, modelDetails: source.modelDetails, error: source.refreshError,
     })) : { models: gateway.models(), sources };

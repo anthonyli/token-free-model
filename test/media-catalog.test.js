@@ -46,10 +46,10 @@ test('非聊天目录不放行付费、价格不明、免费标记不符或同 I
   assert.deepEqual(ids((await discover(rows)).mediaModels), ['good:free', 'g:free']);
   assert.deepEqual((await discover(rows, { free: false })).mediaModels, []);
   const models = ['e:free', 'a:free', { id: 'g:free', free: false }];
-  assert.deepEqual(ids((await discover(rows, { models })).mediaModels), ['e:free']);
+  assert.deepEqual(ids((await discover(rows, { models })).mediaModels), []);
   const allowance = await discover([pic('x', paid), pic('y', paid)],
     { kind: 'allowance', models: ['y'], quota: { totalRequests: 5 } });
-  assert.deepEqual(ids(allowance.mediaModels), ['y']);
+  assert.deepEqual(ids(allowance.mediaModels), []);
 });
 
 test('显式模型配置只补充缺失的方向，不能把已有不兼容声明改成可聊天', async () => {
@@ -64,7 +64,7 @@ test('显式模型配置只补充缺失的方向，不能把已有不兼容声�
     ...rows.slice(2, 6).map(({ id }) => ({ id, inputs: ['text'], outputs: ['text'] })),
   ];
   for (const options of [{}, { kind: 'local', baseURL: 'http://localhost/v1' }]) {
-    const result = await discover(rows, { ...options, models, capabilities: { tools: true } });
+    const result = await discover(rows.map(row => ({ ...row, pricing: zero })), { ...options, models, capabilities: { tools: true } });
     assert.deepEqual(result.models, []);
     assert.deepEqual(ids(result.mediaModels), ['voice', 'draw', 'vec']);
     assert.equal(result.mediaModels[0].capabilities.tools, false);

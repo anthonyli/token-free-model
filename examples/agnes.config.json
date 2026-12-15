@@ -2,24 +2,20 @@
   "providers": [
     {
       "id": "agnes",
+      "kind": "agnes",
       "baseURL": "https://apihub.agnes-ai.com/v1",
       "apiKeyEnv": "AGNES_API_KEY",
       "free": true,
       "discover": true,
       "models": [
-        "agnes-3.0-flash",
-        "agnes-2.5-flash",
-        "agnes-2.5-pro-alpha",
-        "agnes-2.5-pro-beta"
+        { "id": "agnes-3.0-flash", "inputs": ["text", "image", "video"], "outputs": ["text"], "capabilities": { "tools": true } },
+        { "id": "agnes-image-2.5-flash", "inputs": ["text", "image"], "outputs": ["image"] },
+        { "id": "agnes-image-2.1-flash", "inputs": ["text", "image"], "outputs": ["image"] },
+        { "id": "agnes-image-2.0-flash", "inputs": ["text", "image"], "outputs": ["image"] },
+        { "id": "agnes-video-2.5-flash", "inputs": ["text", "image", "audio"], "outputs": ["video"] }
       ],
       "maxConcurrency": 2
     }
-  ],
-  "auto": [
-    "agnes/agnes-3.0-flash",
-    "agnes/agnes-2.5-flash",
-    "agnes/agnes-2.5-pro-alpha",
-    "agnes/agnes-2.5-pro-beta"
   ],
   "maxAttempts": 3,
   "requestTimeoutMs": 180000,

@@ -11,7 +11,8 @@ import { promisify } from 'node:util';
 
 const cli = fileURLToPath(new URL('../bin/server.js', import.meta.url));
 const sdk = fileURLToPath(new URL('../src/index.js', import.meta.url));
-const flags = process.versions.bun ? ['--no-env-file'] : [];
+const catalog = new URL('./fixtures/workspace-catalog.mjs', import.meta.url);
+const flags = process.versions.bun ? ['--no-env-file', '--preload', fileURLToPath(catalog)] : ['--import', catalog.href];
 const exec = promisify(execFile);
 const groups = { pageon: ['groq/org/demo'] };
 const ids = result => result.models.data.map(row => row.id).sort();
@@ -25,6 +26,7 @@ const [mode, config] = process.argv.slice(2);
 const args = config ? [JSON.parse(config)] : [];
 const localFetch = globalThis.fetch;
 globalThis.fetch = async (url, request) => {
+  if (request.method === 'GET') return localFetch(url, request);
   if (request.headers.Authorization !== 'Bearer saved-secret' || JSON.parse(request.body).model !== 'org/demo') {
     throw new Error('unexpected provider request');
   }

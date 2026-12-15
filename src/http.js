@@ -70,7 +70,7 @@ function protocolError(protocol, error) {
   return { type: 'error', error: { type, message: errorBody(error).error.message } };
 }
 
-export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = new Map(), localNoKey = false, maxBodyBytes = 2 * 1024 * 1024, allowedOrigins = [] } = {}) {
+export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = new Map(), productKeys = new Map(), localNoKey = false, maxBodyBytes = 2 * 1024 * 1024, allowedOrigins = [] } = {}) {
   const values = [...(apiKey ? [apiKey] : []), ...apiKeys];
   const keyless = () => (typeof localNoKey === 'function' ? localNoKey() : localNoKey) === true;
   if ((!values.length && !keyless()) || values.some((key) => typeof key !== 'string' || key.length < 8 || /[\r\n]/.test(key))) {
@@ -80,7 +80,15 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
   if (!Array.isArray(allowedOrigins) || allowedOrigins.some((x) => typeof x !== 'string' || x === '*')) {
     throw new GatewayError('allowedOrigins 必须是明确的来源列表，不能使用通配符', { code: 'invalid_config' });
   }
-  const keys = values.map(value => ({ digest: digest(value), groups: grants.get(value) }));
+  const restricted = !!gateway.config?.products?.size || productKeys.size > 0;
+  const keys = values.map(value => {
+    const product = gateway.config?.products?.get(productKeys.get(value));
+    if (restricted && (!product || keyless())) {
+      throw new GatewayError('产品网关要求每把密钥绑定产品且不能免密', { code: 'invalid_config' });
+    }
+    return { digest: digest(value), groups: product?.groups ?? grants.get(value), product };
+  });
+  if (restricted && !keys.length) throw new GatewayError('产品网关缺少密钥', { code: 'invalid_config' });
   const paths = new Map([
     ['/v1/chat/completions', 'chat'],
     ['/v1/responses', 'responses'],
@@ -118,22 +126,30 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
       }
       const token = tokenOf(request);
       const supplied = typeof token === 'string' ? digest(token) : null;
-      const local = !grants.size && keyless() && directLocal(request);
+      const local = !restricted && !grants.size && keyless() && directLocal(request);
       const authenticated = supplied && keys.find(key => timingSafeEqual(key.digest, supplied));
       if (!local && !authenticated) {
         throw new GatewayError('缺少有效的网关访问密钥', { status: 401, code: 'authentication_error' });
       }
       const clientId = authenticated ? supplied.toString('hex') : 'local';
+      const product = authenticated?.product;
+      if (url.pathname === '/v1/usage') {
+        if (request.method !== 'GET') throw new GatewayError('该接口仅支持 GET', { status: 405, code: 'method_not_allowed' });
+        if (!product) throw new GatewayError('请使用已配置的产品 Key 查询用量', { status: 403, code: 'product_required' });
+        return sendJSON(response, 200, gateway.productUsage.snapshot(product));
+      }
       const video = /^\/v1\/videos\/([a-f0-9-]{36})(\/content)?$/.exec(url.pathname);
       if (video && request.method === 'GET') {
         const result = await gateway.videoResult(video[1], {
-          clientId, content: !!video[2], index: url.searchParams.get('index'), signal: controller.signal,
+          productId: product?.id, clientId, content: !!video[2], index: url.searchParams.get('index'), signal: controller.signal,
         });
         return sendResult(response, result);
       }
       if (url.pathname === '/v1/models') {
         if (request.method !== 'GET') throw new GatewayError('该接口仅支持 GET', { status: 405, code: 'method_not_allowed' });
-        sendJSON(response, 200, gateway.models(authenticated?.groups, url.searchParams.get('type') ?? 'text'));
+        const type = url.searchParams.get('type') ?? 'text';
+        sendJSON(response, 200, product ? await gateway.productModels(product, type, controller.signal)
+          : gateway.models(authenticated?.groups, type));
         return;
       }
       if (url.pathname === '/v1/messages/count_tokens') {
@@ -153,6 +169,7 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
         signal: controller.signal,
         sessionId: request.headers['x-tfm-session-id'],
         clientId,
+        productId: product?.id,
         allowedGroups: authenticated?.groups,
       });
       const headers = {

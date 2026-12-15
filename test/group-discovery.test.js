@@ -23,7 +23,7 @@ async function fixture(t, {
         reads.push(source);
         if (source === 'local' && local.pause) await local.pause();
         const ids = source === 'local' ? local.models : cloudModels;
-        return Response.json({ data: ids.map(id => ({ id })) });
+        return Response.json({ data: ids.map(id => source === 'cloud' ? { id, free: true } : { id }) });
       }
       const { model } = JSON.parse(request.body);
       sends.push(source + '/' + model);

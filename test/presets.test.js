@@ -16,13 +16,16 @@ test('未授权的公开目录只展示，Kilo 开关仅控制自己的模型且
       assert.equal(opt.headers.Authorization, undefined);
       if (opt.method === 'POST') { calls.push(url); return answer('ok'); }
       const pricing = { prompt: '0', completion: '0' };
-      if (url.includes('nvidia.com')) return json([{ id: nv }, { id: 'nvidia/embedding' }]);
+      if (url.includes('nvidia.com')) return json([{ id: nv, free: true }, { id: 'nvidia/embedding' }]);
       if (url.includes('kilo.ai')) return json([{ id: 'kilo-auto/free', pricing, isFree: true }]);
       return json([{ id: 'test:free', pricing }]);
     },
   });
   t.after(() => gateway.close());
-  assert.deepEqual(gateway.sources().map((p) => p.catalogModels.length), [1, 1, 1]);
+  const online = new Set(['openrouter','kilo','nvidia']);
+  assert.deepEqual(gateway.sources().filter(p => online.has(p.provider)).map(p => p.catalogModels.length), [1, 1, 1]);
+  assert.equal(gateway.sources().find(p => p.provider === 'agnes-cn').catalogModels.length, 5);
+  for (const p of gateway.sources()) assert.ok(p.catalogOnly && (p.catalogModels.length > 0 || p.priceStatus?.disabled.length));
   assert.deepEqual(gateway.models().data.map((m) => m.id), ['auto']);
   await assert.rejects(gateway.chatCompletions(chat()), { code: 'no_available_model' });
   await assert.rejects(gateway.chatCompletions(chat('nvidia/' + nv)), { code: 'model_not_found' });
@@ -41,7 +44,8 @@ test('NVIDIA 显式启用后按官方目录缩减名单，达到额度就切到�
   const calls = [];
   const gateway = await createGateway(config, { env, fetch: async (url, options) => {
     calls.push([url, options.headers.Authorization]);
-    if (url.endsWith('/models')) return json([{ id: nv }, { id: 'nvidia/nemotron-3.5-embed-1b' }]);
+    if (url === 'https://example.test/v1/models') return json([{ id: 'm', free: true }]);
+    if (url.endsWith('/models')) return json([{ id: nv, free: true }, { id: 'nvidia/nemotron-3.5-embed-1b' }]);
     return answer(JSON.parse(options.body).model);
   } });
   t.after(() => gateway.close());
@@ -50,6 +54,7 @@ test('NVIDIA 显式启用后按官方目录缩减名单，达到额度就切到�
   assert.equal((await gateway.chatCompletions(chat())).choices[0].message.content, 'm');
   assert.deepEqual(calls, [
     ['https://integrate.api.nvidia.com/v1/models', 'Bearer nv-test'],
+    ['https://example.test/v1/models', undefined],
     ['https://integrate.api.nvidia.com/v1/chat/completions', 'Bearer nv-test'],
     ['https://example.test/v1/chat/completions', undefined],
   ]);
@@ -61,7 +66,7 @@ test('本地优先独立于目录响应顺序，auto-local 不向云端降级', 
     { id: 'remote', baseURL: 'https://example.test/v1', models: ['chat'], free: true },
     { id: 'local', kind: 'local', baseURL: 'http://127.0.0.1:8000/v1' },
   ] }, { fetch: async (url) => {
-    if (url.endsWith('/models')) return json([{ id: 'local-chat' }]);
+    if (url.endsWith('/models')) return json([{ id: url.startsWith('http:') ? 'local-chat' : 'chat', free: true }]);
     calls.push(url);
     return url.startsWith('http:') ? new Response('', { status: 429 }) : answer('remote');
   } });
@@ -102,7 +107,7 @@ test('插件默认关闭，显式开启后与其他来源合并，按账号隔�
   env.WORKBUDDY_DAILY = '3';
   const [, trial] = normalizeConfig(defaultConfig(env), env).providers;
   assert.deepEqual(trial.models.map((m) => m.id), ['a', 'b']);
-  assert.equal(trial.plugin.settings.free_only, false);
+  assert.equal(trial.plugin.settings.free_only, true);
   assert.equal(trial.quota.dailyRequests, 3);
 });
 
@@ -118,6 +123,7 @@ test('豆包需明确开启方舟来源，有预算和模型名单才启用，�
   const calls = [];
   const events = [];
   const g = await createGateway(config, { env, onEvent: (event) => events.push(event), fetch: async (url, options) => {
+    if (url.endsWith('/models')) return json((url.startsWith('https://ark.') ? ['one', 'two'] : ['b']).map(id => ({ id, free: true })));
     calls.push([url, options.headers.Authorization, JSON.parse(options.body).model]);
     if (url.startsWith('https://ark.')) {
       return Response.json({ error: { code: 'SetLimitExceeded', type: 'TooManyRequests', message: 'test-account' } }, { status: 429 });

@@ -23,6 +23,7 @@ async function setup(t, handle, { sources = { a: 'x', b: 'y' }, routing, ...conf
   const gateway = await createGateway({ providers, routing, ...config }, {
     fetch: async (url, options) => {
       const id = new URL(url).hostname.split('.')[0];
+      if (options.method === 'GET') return Response.json({ data: [{ id: sources[id], free: true }] });
       calls.push(id);
       return handle(calls.length, id, JSON.parse(options.body)) ?? success(id);
     },

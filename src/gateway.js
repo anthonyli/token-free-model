@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SessionRoutes } from './affinity.js';
@@ -6,12 +6,25 @@ import { RouteOutcome, reportedUsage } from './route-outcome.js';
 import { normalizeConfig } from './config.js';
 import { loadWorkspace } from './workspace.js';
 import { discoverModels } from './catalog.js';
+import { checkPricePage } from './page-check.js';
+import { freePlan, planFailure, stopFreePlan, syncFreeQuota } from './free-plans.js';
+import { priceBlock, priceProblem, priceReport, recordPrices, expiredOffer } from './pricing.js';
+import { agnesRequest, agnesVideoURL } from './agnes.js';
+import { freeSources } from './free-sources.js';
+import { bilibiliRequest } from './bilibili.js';
+import { scaledownRequest, scaledownResponse } from './scaledown.js';
+import { speechGrantRequest } from './speech-grants.js';
+import { mossRequest, mossResponse } from './moss.js';
+import { isMimo, mimoAudio, mimoRequest } from './mimo.js';
 import { automatic, builtinRoutes, groupOrder } from './groups.js';
 import { matchesBuiltinGroup } from './builtin-groups.js';
 import { binaryType, invalidMedia, mediaRequest, mediaResponse, operationPath, operations, VideoJobs } from './media.js';
 import { modelDetail } from './model-details.js';
 import { classifyModel, isChatModel, isMediaModel } from './modalities.js';
 import { QuotaStore } from './quota.js';
+import { ProductUsage } from './product-usage.js';
+import { SharedReservation } from './shared-budget.js';
+import { isEntitled, isVerified } from './entitlements.js';
 import { PluginHost, pluginModel } from './plugin-host.js';
 import { GatewayError, invalid } from './errors.js';
 import { parseSSE } from './sse.js';
@@ -22,6 +35,8 @@ const quotaCodes = new Set(['insufficient_quota', 'quota_exceeded', 'quota_exhau
 const policyCodes = new Set(['content_filter', 'content_policy_violation', 'policy_violation', 'safety_violation']);
 const discoveryWaitMs = 1500;
 const discoveryIntervalMs = 30_000;
+// A serverless runtime may suspend background timers between requests.
+const productCatalogMaxAgeMs = 60_000;
 
 function noAvailableModel() {
   return new GatewayError('没有满足本次请求能力要求的免费模型', { status: 503, code: 'no_available_model' });
@@ -49,7 +64,18 @@ function retryAfter(header, fallback) {
   return Number.isFinite(ms) && ms > 0 ? Math.min(ms, 24 * 60 * 60 * 1000) : fallback;
 }
 
+function withinOffer(model) {
+  return !model.expiresAt || Date.now() < Date.parse(model.expiresAt);
+}
+
 function auth(provider) {
+  if (provider.id === 'scaledown' && provider.kind === 'curated' && provider.baseURL === freeSources.scaledown.baseURL) {
+    return { 'x-api-key': provider.apiKey };
+  }
+  if (provider.id === 'bilibili' && provider.kind === 'curated') return { 'User-Agent': 'Index-Translate-Client/1.0' };
+  // Dots uses an API-key header on its documented origin only.
+  if (provider.id === 'dots' && provider.kind === 'curated' && provider.apiKey &&
+      provider.baseURL === freeSources.dots?.baseURL) return { 'api-key': provider.apiKey };
   return provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {};
 }
 
@@ -84,7 +110,8 @@ async function readJSON(response, limit) {
 function upstreamError(provider, status, payload, header, cooldownMs) {
   const info = payload?.error ?? {};
   const codes = [info.code, info.type, info.status].filter((c) => typeof c === 'string').map((c) => c.toLowerCase());
-  const quota = status === 402 || info.code === 402 || codes.some((c) => quotaCodes.has(c));
+  const plan = planFailure(provider, status, payload);
+  const quota = plan === 'quota' || status === 402 || info.code === 402 || codes.some((c) => quotaCodes.has(c));
   const limited = status === 429 || info.code === 429 || codes.includes('rate_limit_exceeded');
   const policy = codes.some((c) => policyCodes.has(c));
   const retryable = !policy && (transientStatuses.has(status) || status >= 500 || quota || limited);
@@ -98,6 +125,7 @@ function upstreamError(provider, status, payload, header, cooldownMs) {
     retryAfterMs: retryable ? retryAfter(header, quota ? Math.max(cooldownMs, 60_000) : cooldownMs) : 0,
   });
   error.upstreamStatus = status;
+  if (plan) error.planFailure = plan;
   error.retryAfterProvided = retryAfter(header, 0) > 0;
   return error;
 }
@@ -140,6 +168,8 @@ function cancelOnClose(iterator, cancel) {
 }
 
 async function* chatChunks(response, provider, config) {
+  const workBuddy = provider.plugin?.package === '@magpie-community/opencode-workbuddy-auth' &&
+    ['workbuddy', 'workbuddy-ai'].includes(provider.plugin.provider);
   let finished = false;
   for await (const frame of parseSSE(response.body, { maxEventBytes: Math.min(config.maxResponseBytes, 1024 * 1024) })) {
     if (frame.data.trim() === '[DONE]') {
@@ -150,9 +180,18 @@ async function* chatChunks(response, provider, config) {
     try { chunk = JSON.parse(frame.data); } catch {
       throw new GatewayError('上游返回无效的流式 JSON', { status: 502, code: 'invalid_upstream_response', retryable: true });
     }
-    if (chunk.error) throw upstreamError(provider, errorStatus(chunk.error.status), chunk, response.headers.get('retry-after'), config.cooldownMs);
+    if (chunk.error || planFailure(provider, 200, chunk)) {
+      throw upstreamError(provider, errorStatus(chunk.error?.status), chunk, response.headers.get('retry-after'), config.cooldownMs);
+    }
     if (!Array.isArray(chunk.choices)) {
       throw new GatewayError('上游流式响应缺少 choices', { status: 502, code: 'invalid_upstream_response', retryable: true });
+    }
+    // WorkBuddy sends "" on intermediate deltas. Keep requiring a real
+    // terminal reason, and leave other providers' validation unchanged.
+    if (workBuddy) {
+      for (const choice of chunk.choices) {
+        if (choice?.finish_reason === '') choice.finish_reason = null;
+      }
     }
     if (chunk.choices.some((c) => c.finish_reason)) finished = true;
     yield chunk;
@@ -163,12 +202,18 @@ async function* chatChunks(response, provider, config) {
 export class Gateway {
   #builtinCache;
 
-  constructor(input, { fetch: fetchImpl = globalThis.fetch, env = process.env, onEvent, allowEmptyProviders } = {}) {
+  constructor(input, { fetch: fetchImpl = globalThis.fetch, env = process.env, onEvent, allowEmptyProviders, sharedBudget } = {}) {
     if (input === undefined) ({ config: input, env } = loadWorkspace({ env }));
     this.config = normalizeConfig(input, env, { allowEmptyProviders });
+    if (sharedBudget !== undefined && (!this.config.products.size || typeof sharedBudget?.reserve !== 'function' ||
+        typeof sharedBudget?.release !== 'function')) {
+      throw new GatewayError('sharedBudget 需要产品配置与 reserve、release 方法', { code: 'invalid_config' });
+    }
+    this.sharedBudget = sharedBudget;
     this.routes = new SessionRoutes(this.config.routing);
     this.videos = new VideoJobs();
     this.quotas = new QuotaStore(this.config.quotaFile);
+    this.productUsage = new ProductUsage(this.config.quotaFile, !!sharedBudget);
     this.fetch = fetchImpl;
     this.onEvent = onEvent;
     this.entries = new Map();
@@ -188,13 +233,18 @@ export class Gateway {
     // Retain active leases across an edit. Their release callbacks still
     // belong to this channel, even if the credentials have changed.
     const state = this.states.get(p.id) ?? { active: 0, requests: [] };
-    if (!state.provider || p.plugin || state.provider.apiKey !== p.apiKey) state.account = Symbol(p.id);
+    if (!state.provider || p.plugin || state.provider.apiKey !== p.apiKey || state.provider.baseURL !== p.baseURL) state.account = Symbol(p.id);
     Object.assign(state, { provider: p, refreshing: null, nextDiscovery: 0, models: [], modelTypes: [], modelDetails: [],
-      eligible: [], mediaModels: [], lastRefreshError: null });
+      freeQuota: undefined, freeQuotaCheck: undefined, checkingBalance: false,
+      eligible: [], mediaModels: [], lastRefreshError: null, lastRefreshAt: undefined, priceStatus: undefined, authRejected: false });
     this.states.set(p.id, state);
     if (!p.discover) {
       state.modelTypes = p.models.map((m) => ({ id: m.id, ...classifyModel(m, { chat: true }) }));
       state.modelDetails = p.models.map(m => modelDetail(m, m.id));
+      if (p.pricePolicy?.source === 'unavailable') {
+        recordPrices(state, [], new Map(), undefined, p.pricePolicy.reason);
+        return;
+      }
       this.setModels(p, p.models.filter((m, i) => isChatModel(m, state.modelTypes[i], { chat: true })),
         p.models.filter((m, i) => m.free && isMediaModel(state.modelTypes[i])));
     }
@@ -202,9 +252,10 @@ export class Gateway {
 
   replaceProvider(id, { providers, env, pluginChange = false }) {
     if (this.closed) throw invalid('网关已关闭');
+    if (this.config.products.size) throw invalid('产品网关更换渠道或账号需要重新核实权益并重启');
     const previous = this.states.get(id)?.provider;
     const input = providers.find(p => p.id === id);
-    const next = input && normalizeConfig({ providers: [input] }, env).providers[0];
+    const next = input && normalizeConfig({ providers: [input], pricing: this.config.pricing }, env).providers[0];
     for (const p of [previous, next]) {
       if (p && (p.local || !!p.plugin !== pluginChange || p.plugin?.mode === 'task')) throw invalid('该渠道不能在线修改');
     }
@@ -231,7 +282,8 @@ export class Gateway {
     for (const [key, entry] of this.entries) {
       if (entry.provider.id === id) this.entries.delete(key);
     }
-    if (!next || pluginChange || previous?.apiKey !== next.apiKey) {
+    if (!next || pluginChange || previous?.apiKey !== next.apiKey || previous?.baseURL !== next.baseURL ||
+        previous?.freeKeyConfirmed !== next.freeKeyConfirmed) {
       this.cooldowns.delete(id);
       this.quotaFailures.delete(id);
       for (const key of this.modelCooldowns.keys()) if (key.startsWith(id + '/')) this.modelCooldowns.delete(key);
@@ -253,12 +305,13 @@ export class Gateway {
     const details = new Map(state.modelDetails.map(m => [m.id, m]));
     for (const [key, value] of this.entries) if (value.provider.id === provider.id) this.entries.delete(key);
     if (provider.catalogOnly) return;
+    const direct = new Set(provider.models.filter(m => m.directOnly).map(m => m.id));
     const chat = new Set(models.map(m => m.id));
     const media = new Set(mediaModels.map(m => m.id));
     for (const model of [...models, ...mediaModels]) {
       const { id } = model;
       const publicID = `${provider.id}/${id}`;
-      this.entries.set(publicID, { ...model, types: types.get(id), details: details.get(id),
+      this.entries.set(publicID, { ...model, directOnly: direct.has(id), types: types.get(id), details: details.get(id),
         provider, publicID, chat: chat.has(id), media: media.has(id) });
     }
   }
@@ -266,6 +319,9 @@ export class Gateway {
   setCatalogOnly(providerID, catalogOnly) {
     const provider = this.config.providers.find((p) => p.id === providerID);
     if (!provider || typeof catalogOnly !== 'boolean') throw invalid('无效的来源或目录模式');
+    if (!catalogOnly && provider.catalogOnly && (!provider.discover || provider.kind === 'agnes' || provider.kind === 'curated')) {
+      throw invalid('请先为该渠道配置账号并确认免费权益');
+    }
     provider.catalogOnly = catalogOnly;
     const state = this.states.get(providerID);
     this.setModels(provider, state.eligible, state.mediaModels);
@@ -282,26 +338,40 @@ export class Gateway {
     const providers = all ? this.config.providers : this.config.providers.filter((p) => p.id === providerID);
     if (!all && !providers.length) return Promise.reject(invalid('未知来源'));
     const refresh = async (provider, state) => {
+      if (provider.pricePolicy?.source === 'unavailable') {
+        return { provider: provider.id, ok: false, count: 0, error: provider.pricePolicy.reason };
+      }
       if (!provider.discover) return { provider: provider.id, ok: true, count: provider.models.length };
+      const checkedAt = Date.now();
+      const problems = new Map();
       try {
         const signal = AbortSignal.timeout(this.config.modelListTimeoutMs);
         if (provider.plugin) {
-          const rows = await this.plugins.get(provider.id).catalog(signal);
+          const rows = await this.plugins.get(provider.id).catalog(signal, checkedAt);
           if (this.states.get(provider.id)?.provider !== provider) return;
           state.models = rows.map((row) => row.id);
           state.modelDetails = rows.map(row => row.detail ?? modelDetail(row, row.id));
           state.modelTypes = rows.map(({ id, inputs, outputs }) => ({ id, inputs, outputs }));
           const byId = new Map(rows.map((row) => [row.id, row]));
           const ordered = provider.models.length ? provider.models.map((m) => byId.get(m.id)).filter(Boolean) : rows;
-          const models = ordered.map((row) => pluginModel(provider, row)).filter(Boolean);
+          const models = ordered.map(row => {
+            const reason = priceProblem(provider.pricePolicy, row);
+            if (reason) problems.set(row.id, { reason, outputs: row.outputs, candidate: row.free === true });
+            const model = pluginModel(provider, row);
+            if (model && reason) model.free = false;
+            return model;
+          }).filter(Boolean);
+          recordPrices(state, models, problems, checkedAt);
           this.setModels(provider, models.filter(m => m.chat), models.filter(m => m.media && m.free));
           state.lastRefreshError = null;
+          state.lastRefreshAt = Date.now();
           return { provider: provider.id, ok: true, count: rows.length };
         }
         const getJSON = async (url, body) => {
           const response = await this.fetch(url, {
             method: body ? 'POST' : 'GET',
             headers: { Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }), ...auth(provider) },
+            ...((provider.pricePolicy || this.config.products.size) && { cache: 'no-store' }),
             body: body && JSON.stringify(body),
             redirect: 'error',
             signal,
@@ -312,21 +382,36 @@ export class Gateway {
           }
           return readJSON(response, this.config.maxResponseBytes);
         };
-        const { ids, models, mediaModels, modelTypes, modelDetails } = await discoverModels(provider, getJSON);
+        let page;
+        if (provider.pricePolicy?.source === 'page' || provider.pricePolicy?.evidence === 'agnesPage' || provider.pricePolicy?.requirePlan) {
+          page = await checkPricePage(provider, this.fetch, signal, readBytes);
+          if (this.states.get(provider.id)?.provider !== provider) return;
+          if (freePlan(provider) && (page.ids.length || provider.freeKeyStop)) {
+            if (!state.checkingBalance && (!state.active || !state.freeQuota)) await syncFreeQuota(state, this.fetch, signal, readJSON);
+            if (this.states.get(provider.id)?.provider !== provider) return;
+            if (state.freeQuota?.blocked) page = { ids: [], reason: state.freeQuota.summary };
+          }
+        }
+        const { ids, models, mediaModels, modelTypes, modelDetails } = await discoverModels(provider, getJSON, problems, page);
         if (this.states.get(provider.id)?.provider !== provider) return;
+        const reason = page && !models.length && !mediaModels.length && provider.models.length &&
+          problems.get(provider.models[0].id)?.reason;
+        const blocked = reason && provider.models.every(m => problems.get(m.id)?.reason === reason);
+        recordPrices(state, [...models, ...mediaModels], problems, checkedAt, blocked ? reason : undefined);
         state.models = ids;
         state.modelTypes = modelTypes;
         state.modelDetails = modelDetails;
         state.lastRefreshError = null;
+        state.lastRefreshAt = Date.now();
         this.setModels(provider, models, mediaModels);
         return { provider: provider.id, ok: true, count: ids.length };
       } catch (error) {
         if (this.states.get(provider.id)?.provider !== provider) return;
-        const retain = provider.kind === 'openai' && provider.loopback;
-        if (!retain) this.setModels(provider, []);
         const reason = /^HTTP \d{3}$/.test(error.message) ? error.message : error.name === 'TimeoutError' ? '超时'
-          : provider.plugin ? '请检查插件安装、运行环境或授权' : '服务不可用';
-        state.lastRefreshError = `模型目录刷新失败（${reason}），${retain ? '保留上次目录' : '暂停使用'}`;
+          : provider.plugin ? '请检查插件安装、运行环境或授权' : '连接失败或返回格式异常';
+        recordPrices(state, [], new Map(), undefined, '价格同步失败（' + reason + '），无法确认免费。');
+        this.setModels(provider, []);
+        state.lastRefreshError = `模型目录刷新失败（${reason}），暂停使用`;
         return { provider: provider.id, ok: false, count: state.models.length, error: state.lastRefreshError };
       }
     };
@@ -357,7 +442,7 @@ export class Gateway {
   #builtins() {
     const { groups, auto } = this.config;
     if (this.#builtinCache?.groups === groups && this.#builtinCache.auto === auto) return this.#builtinCache.routes;
-    const eligible = entry => entry?.free && entry.provider.plugin?.mode !== 'task' &&
+    const eligible = entry => entry?.free && !entry.directOnly && entry.provider.plugin?.mode !== 'task' &&
       (entry.chat || entry.types.outputs.some(type => operations.has(type) && supports(entry, type)));
     const active = this.orderedEntries().filter(eligible);
     const pool = auto ? auto.map(id => this.entries.get(id)).filter(eligible) : active;
@@ -374,25 +459,104 @@ export class Gateway {
   }
 
   builtinGroups() {
-    return this.#builtins().map(({ id, name, description, members }) => ({ id, name, description, members: [...members] }));
+    return this.#builtins().map(({ id, name, description, members }) =>
+      ({ id, name, description, members: members.filter(key => this.#permitted(this.entries.get(key))) }));
   }
 
   #builtin(id) {
     return this.#builtins().find(route => route.id === id || route.alternate === id);
   }
 
-  models(allowedGroups, type = 'text') {
+  // HTTP resolves productId from the authenticated Key. Embedded SDK callers
+  // supply it from trusted server-side configuration, never from the payload.
+  #identity(productId, clientId = 'sdk') {
+    if (!this.config.products.size && productId === undefined) return { clientId };
+    const product = this.config.products.get(productId);
+    if (!product) throw new GatewayError('请指定已配置的产品', { status: 403, code: 'product_required' });
+    if (typeof clientId !== 'string' || !clientId || clientId.length > 256) throw invalid('clientId 无效');
+    return { product, clientId: createHash('sha256').update(JSON.stringify([product.id, clientId])).digest('hex') };
+  }
+
+  #permitted(entry, product) {
+    if (!entry || !withinOffer(entry) || priceBlock(this.states.get(entry.provider.id))) return false;
+    if (!product) return true;
+    if (!product.allowed.get(entry.provider.id)?.has(entry.id)) return false;
+    const state = this.states.get(entry.provider.id);
+    return state?.provider === entry.provider && !state.lastRefreshError && !state.authRejected && isEntitled(entry);
+  }
+
+  #stale(provider) {
+    if (!provider.discover) return false;
+    const age = Date.now() - this.states.get(provider.id).lastRefreshAt;
+    return !(age >= 0 && age < productCatalogMaxAgeMs);
+  }
+
+  async #renewCatalog(provider, signal) {
+    const cancel = new AbortController();
+    try {
+      await Promise.race([
+        this.refreshModels(provider.id),
+        delay(this.config.modelListTimeoutMs, undefined, { signal: AbortSignal.any([signal, cancel.signal]) }),
+      ]);
+    } finally {
+      cancel.abort();
+      signal.throwIfAborted();
+    }
+  }
+
+  // An authorization failure invalidates the account's review for products
+  // even when the server's public catalog still lists the model as free.
+  #checkAuthFailure(provider, error) {
+    const state = this.states.get(provider.id);
+    if (error.planFailure) {
+      // A rate-limit edit can replace the provider while an old request
+      // is running. An exhaustion signal still applies to that same account.
+      if (state?.provider.apiKey === provider.apiKey && state.provider.baseURL === provider.baseURL) {
+        stopFreePlan(state, error.planFailure);
+      }
+      return;
+    }
+    if (state?.provider !== provider) return;
+    if (error.upstreamStatus !== 401 && !(error.upstreamStatus === 403 && error.retryable) &&
+        error.code !== 'plugin_login_required') return;
+    state.authRejected = true;
+  }
+
+  async productModels(product, type, signal = new AbortController().signal) {
+    if (type !== 'text' && !operations.has(type)) throw invalid('未知的模型类型');
+    const now = Date.now();
+    const pending = [];
+    for (const [id, models] of product.allowed) {
+      const state = this.states.get(id);
+      const p = state.provider;
+      if (p.catalogOnly || state.authRejected || p.plugin?.mode === 'task' || !this.#stale(p) ||
+          !Array.from(models).some(model => isVerified(p, model, now))) continue;
+      if (!state.refreshing && state.nextDiscovery > now) continue;
+      state.nextDiscovery = now + discoveryIntervalMs;
+      pending.push(this.#renewCatalog(p, signal));
+    }
+    await Promise.all(pending);
+    return this.models(product.groups, type, product);
+  }
+
+  models(allowedGroups, type = 'text', product) {
     if (type !== 'text' && !operations.has(type)) throw invalid('未知的模型类型');
     const alias = (id) => ({ id, object: 'model', created: 0, owned_by: 'gateway', input_modalities: ['text'], output_modalities: [type] });
     const data = [alias('auto')];
-    if (!allowedGroups && this.config.providers.some(p => p.local)) data.push(alias('auto-local'));
+    const visible = id => {
+      const entry = this.entries.get(id);
+      return this.#permitted(entry, product) && (!product || !this.#stale(entry.provider));
+    };
+    if (!allowedGroups && (product ? this.#builtin('auto-local').members.some(visible) :
+      this.config.providers.some(p => p.local))) data.push(alias('auto-local'));
     const names = allowedGroups?.map(id => 'group/' + id) ?? [
       ...this.#builtins().filter(route => route.type).map(route => route.id),
       ...Object.keys(this.config.groups).map(id => 'group/' + id),
     ];
     for (const name of names) {
       const route = this.#builtin(name);
-      if (route && (route.type !== type || !route.members.length)) continue;
+      if (route && (route.type !== type || !route.members.some(visible))) continue;
+      if (!route && product && !allowedGroups && !this.config.groups[name.slice(6)]?.some(visible)) continue;
       const item = alias(name);
       if (route?.match === 'group/vision') {
         item.input_modalities.push('image');
@@ -402,7 +566,7 @@ export class Gateway {
     }
     if (!allowedGroups) {
       for (const e of this.orderedEntries()) {
-        if (!e.free || !supports(e, type)) continue;
+        if (!e.free || !supports(e, type) || !visible(e.publicID)) continue;
         data.push({
           id: e.publicID, object: 'model', created: 0, owned_by: e.provider.id, capabilities: { ...e.capabilities },
           input_modalities: [...e.types.inputs], output_modalities: [...e.types.outputs],
@@ -413,28 +577,38 @@ export class Gateway {
   }
 
   sources() {
-    return this.config.providers.map((p) => ({
-      provider: p.id,
-      kind: p.kind,
-      plugin: p.plugin && { package: p.plugin.package, provider: p.plugin.provider, mode: p.plugin.mode },
-      catalogOnly: p.catalogOnly,
-      catalogModels: p.catalogOnly ? [...new Set([...this.states.get(p.id).eligible, ...this.states.get(p.id).mediaModels]
-        .filter(m => m.free).map(m => m.id))] : undefined,
-      enabledModels: p.catalogOnly ? [] : this.states.get(p.id).eligible.filter((m) => m.free).map((m) => m.id),
-      mediaModels: p.catalogOnly ? [] : this.states.get(p.id).mediaModels.map(m => m.id),
-      modelDetails: this.states.get(p.id).modelDetails.map(detail => ({ ...detail })),
-      quotaGroup: p.quotaGroup,
-      quota: p.quota && this.quotas.status(p.quotaGroup, p.quota),
-      discoveredModels: [...this.states.get(p.id).models],
-      modelTypes: this.states.get(p.id).modelTypes.map(({ id, inputs, outputs }) => ({ id, inputs: [...inputs], outputs: [...outputs] })),
-      refreshError: this.states.get(p.id).lastRefreshError,
-      cooldownUntil: this.cooldowns.get(p.quotaGroup) ?? null,
-    }));
+    return this.config.providers.map(p => {
+      const state = this.states.get(p.id);
+      const priceStatus = priceReport(state);
+      const visible = m => m.free && withinOffer(m) && !priceStatus?.reason;
+      return {
+        provider: p.id,
+        ...(priceStatus && { priceStatus }),
+        ...(state.freeQuota && { freeQuota: { ...state.freeQuota } }),
+        kind: p.kind,
+        plugin: p.plugin && { package: p.plugin.package, provider: p.plugin.provider, mode: p.plugin.mode },
+        catalogOnly: p.catalogOnly,
+        ...((p.kind === 'allowance' || p.plugin?.useAllowance || p.id === 'nvidia' ||
+          (p.kind === 'curated' && freeSources[p.id]?.credit)) && { allowance: true }),
+        ...(p.models.some(m => m.directOnly) && { directOnly: p.models.filter(m => m.directOnly).map(m => m.id) }),
+        catalogModels: p.catalogOnly ? [...new Set([...state.eligible, ...state.mediaModels]
+          .filter(visible).map(m => m.id))] : undefined,
+        enabledModels: p.catalogOnly ? [] : state.eligible.filter(visible).map((m) => m.id),
+        mediaModels: p.catalogOnly ? [] : state.mediaModels.filter(visible).map(m => m.id),
+        modelDetails: state.modelDetails.map(detail => ({ ...detail })),
+        quotaGroup: p.quotaGroup,
+        quota: p.quota && (this.sharedBudget ? { shared: true } : this.quotas.status(p.quotaGroup, p.quota)),
+        discoveredModels: [...state.models],
+        modelTypes: state.modelTypes.map(({ id, inputs, outputs }) => ({ id, inputs: [...inputs], outputs: [...outputs] })),
+        refreshError: state.lastRefreshError,
+        cooldownUntil: this.cooldowns.get(p.quotaGroup) ?? null,
+      };
+    });
   }
 
   // Catalog reads are shared across requests. Aborting one waiter must not
   // cancel another caller's discovery or a manual refresh in the desktop.
-  async #discoverRoute(model, type, members, exhausted, signal, discovery) {
+  async #discoverRoute(model, type, members, exhausted, signal, discovery, product) {
     const builtin = this.#builtin(model);
     if (discovery.waitMs <= 0 || (builtin?.type && builtin.type !== type)) return;
     const scope = members ?? (model === 'auto' || model === 'auto-local' ? this.config.auto : undefined);
@@ -443,10 +617,13 @@ export class Gateway {
     const pending = [];
     for (const p of this.config.providers) {
       if (!p.discover || p.catalogOnly || p.plugin?.mode === 'task' || discovery.checked.has(p.id)) continue;
+      if (p.models.length && p.models.every(m => m.directOnly)) continue;
       if (model === 'auto-local' && !p.local || sources && !sources.has(p.id)) continue;
+      if (product && (this.states.get(p.id).authRejected ||
+          !Array.from(product.allowed.get(p.id) ?? []).some(id => isVerified(p, id, now)))) continue;
       if (!p.free && !p.plugin && !p.models.some(m => m.free)) continue;
       if (exhausted.has(p.quotaGroup) || this.cooldowns.get(p.quotaGroup) > now) continue;
-      if (p.quota && !this.quotas.status(p.quotaGroup, p.quota, now).allowed) continue;
+      if (!this.sharedBudget && p.quota && !this.quotas.status(p.quotaGroup, p.quota, now).allowed) continue;
       const state = this.states.get(p.id);
       if (capacityLimit(p, state, now)) continue;
       discovery.checked.add(p.id);
@@ -476,7 +653,7 @@ export class Gateway {
     return entries;
   }
 
-  #selection(body, type) {
+  #selection(body, type, product) {
     const asked = body.model;
     if (typeof asked !== 'string' || !asked.trim()) throw invalid('model 必须是 auto、group/分组名或具体模型 ID');
     const auto = automatic(asked) && !this.entries.has(asked);
@@ -495,10 +672,20 @@ export class Gateway {
         members = this.config.groups[id];
         groupedIDs = new Set(Object.values(this.config.groups).flat());
         entries = groupOrder(members, this.orderedEntries(), groupedIDs)
-          .filter(entry => entry.provider.plugin?.mode !== 'task');
+          .filter(entry => !entry.directOnly && entry.provider.plugin?.mode !== 'task');
       }
     } else {
       let entry = this.entries.get(asked);
+      if (product && !this.#permitted(entry, product)) {
+        throw new GatewayError('当前产品未获准使用该模型或免费权益已失效', { status: 403, code: 'model_not_enabled' });
+      }
+      const slash = asked.indexOf('/');
+      const state = slash > 0 && this.states.get(asked.slice(0, slash));
+      if (state && state.provider.pricePolicy && !state.provider.catalogOnly) {
+        const reason = priceBlock(state) || state.priceStatus?.disabled.find(m => m.id === asked.slice(slash + 1))?.reason;
+        if (reason) throw new GatewayError('模型已停用，' + reason, entry && !entry.free
+          ? { status: 403, code: 'model_not_enabled' } : { status: 404, code: 'model_not_found' });
+      }
       if (entry && !supports(entry, type)) throw new GatewayError('模型不支持此接口', { status: 404, code: 'model_not_found' });
       if (!entry) {
         const matches = [...this.entries.values()].filter((e) => e.id === asked && supports(e, type));
@@ -506,12 +693,15 @@ export class Gateway {
         entry = matches[0];
       }
       if (!entry) throw new GatewayError('未找到指定模型，请从 /v1/models 选择', { status: 404, code: 'model_not_found' });
+      const reason = priceBlock(this.states.get(entry.provider.id)) || (!withinOffer(entry) && expiredOffer);
+      if (reason) throw new GatewayError('模型已停用，' + reason, { status: 404, code: 'model_not_found' });
       if (entry.provider.plugin?.mode === 'task' && asked !== entry.publicID) throw invalid('任务插件必须明确指定 服务商/模型ID');
       if (!entry.free) throw new GatewayError('该模型未被配置为可使用的免费来源', { status: 403, code: 'model_not_enabled' });
       entries = [entry];
     }
     const needs = type === 'text' ? requirements(body) : {};
-    entries = entries.filter((e) => e.free && supports(e, type) && Object.entries(needs).every(([feature, required]) => !required || e.capabilities[feature] !== false));
+    entries = entries.filter((e) => e.free && this.#permitted(e, product) && supports(e, type) &&
+      Object.entries(needs).every(([feature, required]) => !required || e.capabilities[feature] !== false));
     return { entries, auto, members, groupedIDs };
   }
 
@@ -523,7 +713,7 @@ export class Gateway {
     if (rest > 0) return { retryAfterMs: rest };
     const limited = capacityLimit(p, state, now);
     if (limited) return limited;
-    if (p.quota) {
+    if (p.quota && !this.sharedBudget) {
       const budget = this.quotas.reserve(p.quotaGroup, p.quota, now);
       if (!budget.allowed) return { retryAfterMs: budget.retryAfterMs, reason: budget.reason };
     }
@@ -553,9 +743,12 @@ export class Gateway {
     return until - now;
   }
 
-  async request(protocol, input, { signal, sessionId, clientId, allowedGroups, ccSwitch = false } = {}) {
+  async request(protocol, input, { signal, sessionId, clientId: caller, allowedGroups, productId, ccSwitch = false } = {}) {
     if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
-    for (const field of ['models', 'fallbacks', 'provider', 'route', 'api_key', 'apiKey', 'base_url', 'baseURL', 'extra_body']) {
+    const { product, clientId } = this.#identity(productId, caller);
+    if (product?.groups) allowedGroups = product.groups;
+    for (const field of ['models', 'fallbacks', 'provider', 'route', 'api_key', 'apiKey', 'base_url', 'baseURL', 'extra_body',
+      'product', 'productId', 'entitlements', 'allowedGroups', 'clientId']) {
       if (input && Object.hasOwn(input, field)) throw invalid(`${field} 只能由宿主配置，不能在模型请求中覆盖`);
     }
     const type = operations.has(protocol) ? protocol : 'text';
@@ -579,7 +772,7 @@ export class Gateway {
       }
     }
     try { JSON.stringify(body); } catch { throw invalid('请求必须能序列化为 JSON，不能包含循环引用或 BigInt'); }
-    const selection = this.#selection(body, type);
+    const selection = this.#selection(body, type, product);
     const { auto, members, groupedIDs } = selection;
     let { entries } = selection;
     if (!auto && !entries.length) throw noAvailableModel();
@@ -598,6 +791,8 @@ export class Gateway {
     const root = new AbortController();
     const deadline = Date.now() + this.config.requestTimeoutMs;
     const requestID = randomUUID();
+    const shared = this.sharedBudget && new SharedReservation(this.sharedBudget, product, requestID, this.config.requestTimeoutMs, root.signal);
+    let usageLease, releasing;
     const userAbort = () => root.abort(new GatewayError('请求已取消', { status: 499, code: 'request_cancelled' }));
     if (signal?.aborted) userAbort();
     else signal?.addEventListener('abort', userAbort, { once: true });
@@ -606,16 +801,19 @@ export class Gateway {
     this.activeRequests.add(root);
     let finalized = false;
     let currentRelease = null;
-    const cleanup = () => {
-      if (finalized) return;
+    const cleanup = (error) => {
+      if (finalized) return releasing;
       finalized = true;
       clearTimeout(timeout);
       signal?.removeEventListener('abort', userAbort);
       this.activeRequests.delete(root);
       route?.release?.();
       currentRelease?.();
+      usageLease?.finish(root.signal.reason ?? error);
+      releasing = shared?.release();
+      return releasing;
     };
-    root.signal.addEventListener('abort', cleanup, { once: true });
+    root.signal.addEventListener('abort', () => cleanup(root.signal.reason), { once: true });
     const checkAbort = () => { if (root.signal.aborted) throw root.signal.reason; };
     let attempts = 0;
     let failures = 0;
@@ -628,17 +826,21 @@ export class Gateway {
     const exhausted = new Set();
     let earliest = Infinity;
     try {
+      checkAbort();
+      if (shared) await this.productUsage.reserveShared(product, shared);
+      checkAbort();
+      if (product) usageLease = this.productUsage.begin(product);
       for (let i = 0; ; i++) {
         checkAbort();
         if (failures >= this.config.maxAttempts || attempts >= maxSends) break;
         const entry = entries[i];
         const outside = entry && scopes[0] && entry !== route?.preferred && !scopes[0].has(entry.publicID);
         if (auto && scopes.length && (!entry || outside)) {
-          await this.#discoverRoute(body.model, type, scopes.shift(), exhausted, root.signal, discovery);
+          await this.#discoverRoute(body.model, type, scopes.shift(), exhausted, root.signal, discovery, product);
           checkAbort();
           // A concurrent request may have finished refreshing the catalog
           // while this one was awaiting inference, even if we did no I/O.
-          const fresh = this.#selection(body, type);
+          const fresh = this.#selection(body, type, product);
           if (!fresh.auto || !!groupedIDs !== !!fresh.groupedIDs) throw noAvailableModel();
           const visited = entries.slice(0, i);
           const seen = new Set(visited.map(e => e.publicID));
@@ -658,12 +860,49 @@ export class Gateway {
         if (!entry) break;
         // Re-check catalog eligibility and use the current key after a
         // capacity wait, provider edit or concurrent refresh.
+        if (product && this.#stale(entry.provider)) {
+          discovery.checked.add(entry.provider.id);
+          await this.#renewCatalog(entry.provider, root.signal);
+          if (this.#stale(entry.provider)) continue;
+        }
         const current = this.entries.get(entry.publicID);
-        if (!current?.free) continue;
+        if (!current?.free || !this.#permitted(current, product)) continue;
         const provider = current.provider;
         if (exhausted.has(provider.quotaGroup)) continue;
-        if (current !== entry && !this.#selection(body, type).entries.includes(current)) continue;
-        const account = this.states.get(provider.id).account;
+        if (current !== entry && !this.#selection(body, type, product).entries.includes(current)) continue;
+        const moss = provider.kind === 'curated' && provider.id === 'moss';
+        const speechGrant = type === 'audio' && speechGrantRequest(provider, { ...body, model: current.id });
+        const visualRequest = moss && mossRequest({ ...body, model: current.id });
+        const translation = provider.kind === 'curated' && provider.id === 'bilibili' &&
+          bilibiliRequest({ ...body, model: current.id });
+        const scaledown = provider.kind === 'curated' && provider.id === 'scaledown'
+          ? scaledownRequest({ ...body, model: current.id }) : undefined;
+        const state = this.states.get(provider.id);
+        const account = state.account;
+        const subscription = freePlan(provider)?.lookup === 'subscription';
+        if (subscription) {
+          // Serialize this account's character checks, and reject oversized
+          // requests before reserving any local budget or sending speech.
+          if (state.active || state.checkingBalance) {
+            throw new GatewayError('正在核对或使用免费字符额度，请稍后重试', { status: 429, code: 'gateway_busy' });
+          }
+          state.checkingBalance = true;
+          let quota;
+          try {
+            const signal = AbortSignal.any([root.signal, AbortSignal.timeout(this.config.modelListTimeoutMs)]);
+            quota = await syncFreeQuota(state, this.fetch, signal, readJSON);
+          } finally {
+            if (state.provider === provider) state.checkingBalance = false;
+          }
+          checkAbort();
+          if (!quota || state.provider !== provider || !this.#permitted(current, product)) {
+            throw new GatewayError(quota?.summary || '免费资格发生变化，已暂停', { status: 403, code: 'model_not_enabled' });
+          }
+          if (body.input.length > quota.remaining) {
+            throw new GatewayError('本次文本长度超过剩余免费字符额度，请缩短文本', { status: 429, code: 'insufficient_free_quota' });
+          }
+        }
+        usageLease?.assertActive();
         const lease = this.acquire(current);
         if (!lease.release) {
           if (entry === route?.preferred && !lease.reason && waitLeft > 0) {
@@ -684,8 +923,17 @@ export class Gateway {
           }
           continue;
         }
-        attempts++;
         currentRelease = lease.release;
+        if (shared && provider.quota && !await shared.upstream(provider)) exhausted.add(provider.quotaGroup);
+        const latest = this.entries.get(entry.publicID);
+        if (exhausted.has(provider.quotaGroup) || !this.#permitted(latest, product) || (product && this.#stale(provider)) ||
+            (latest !== current && (latest?.provider !== provider || !this.#selection(body, type, product).entries.includes(latest)))) {
+          currentRelease();
+          currentRelease = null;
+          continue;
+        }
+        usageLease?.attempt(provider.id, current.id);
+        attempts++;
         const attempt = new AbortController();
         const abortAttempt = () => attempt.abort(root.signal.reason);
         root.signal.addEventListener('abort', abortAttempt, { once: true });
@@ -719,12 +967,28 @@ export class Gateway {
           this.emit({ type: 'completed', ...meta, usage });
         };
         try {
-          const payload = { ...body, model: entry.id };
+          const outgoing = { ...body, model: entry.id };
+          const speech = type === 'audio' && isMimo(provider);
+          const kolors = provider.kind === 'curated' && provider.id === 'siliconflow-free' && type === 'image';
+          let payload = outgoing;
+          if (speechGrant) payload = speechGrant.body;
+          else if (moss) payload = visualRequest;
+          else if (translation) payload = translation;
+          else if (scaledown) payload = scaledown.body;
+          else if (speech) payload = mimoRequest(outgoing);
+          else if (provider.kind === 'agnes') payload = agnesRequest(type, outgoing);
+          else if (kolors) {
+            const { size, n, ...params } = outgoing;
+            payload = params;
+            if (size != null) payload.image_size = size;
+            if (n != null) payload.batch_size = n;
+          }
+          const path = moss ? '/responses' : operationPath(speech ? 'text' : type, provider);
           const response = provider.plugin
-            ? await this.plugins.get(provider.id).request(payload, requestID, attempt.signal, route?.pluginId(provider), type)
-            : await this.fetch(provider.baseURL + operationPath(type, provider), {
+            ? await this.plugins.get(provider.id).request(payload, requestID, attempt.signal, route?.pluginId(provider), type, undefined, product)
+            : await this.fetch(speechGrant?.url ?? scaledown?.url ?? provider.baseURL + path, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', Accept: body.stream ? 'text/event-stream' : type === 'audio' ? 'audio/*, application/octet-stream, application/json' : 'application/json', ...auth(provider) },
+              headers: speechGrant ? speechGrant.headers : { 'Content-Type': 'application/json', Accept: body.stream ? 'text/event-stream' : type === 'audio' ? 'audio/*, application/octet-stream, application/json' : 'application/json', ...auth(provider) },
               body: JSON.stringify(payload),
               redirect: 'error',
               signal: attempt.signal,
@@ -736,25 +1000,35 @@ export class Gateway {
             throw upstreamError(provider, response.status, errorBody, response.headers.get('retry-after'), this.config.cooldownMs);
           }
           if (!body.stream) {
-            const contentType = type === 'audio' && binaryType(response, 'audio');
+            const contentType = type === 'audio' && !speech && binaryType(response, 'audio');
             if (contentType) {
               const bytes = await readBytes(response, this.config.maxResponseBytes);
               if (!bytes.length) throw invalidMedia();
+              if (subscription && state.provider === provider) {
+                await syncFreeQuota(state, this.fetch, AbortSignal.timeout(this.config.modelListTimeoutMs), readJSON);
+              }
               complete();
               dispose();
-              cleanup();
+              await cleanup();
               return { ...meta, bytes, contentType };
             }
-            const reply = await readJSON(response, this.config.maxResponseBytes);
+            let reply = await readJSON(response, this.config.maxResponseBytes);
             usage = reportedUsage(reply?.usage);
-            if (reply?.error) throw upstreamError(provider, errorStatus(reply.error.status), reply, response.headers.get('retry-after'), this.config.cooldownMs);
+            if (reply?.error || planFailure(provider, 200, reply)) {
+              throw upstreamError(provider, errorStatus(reply.error?.status), reply, response.headers.get('retry-after'), this.config.cooldownMs);
+            }
+            if (moss) reply = mossResponse(reply);
+            if (scaledown) reply = scaledownResponse(current.id, reply);
+            if (kolors && Array.isArray(reply?.images)) reply = { ...reply, data: reply.images };
             if (type !== 'text') {
-              if (!mediaResponse(type, reply)) throw invalidMedia();
-              const data = type === 'video' ? this.videos.register(reply, provider.id, clientId, account, entry.id) : reply;
+              if (!speech && !mediaResponse(type, reply)) throw invalidMedia();
+              const data = type === 'video'
+                ? this.videos.register(reply, provider.id, clientId, account, entry.id, provider.kind === 'agnes') : reply;
+              const result = speech ? mimoAudio(reply, payload.audio.format) : { data };
               complete();
               dispose();
-              cleanup();
-              return { ...meta, data };
+              await cleanup();
+              return { ...meta, ...result };
             }
             if (!Array.isArray(reply?.choices) || !reply.choices[0]?.message) {
               throw new GatewayError('上游响应缺少有效回答', { status: 502, code: 'invalid_upstream_response', retryable: true });
@@ -764,11 +1038,19 @@ export class Gateway {
             const data = convertResponse(protocol, reply, { model: requestedModel, toolNames });
             observe(reply);
             complete();
-            cleanup();
+            await cleanup();
             return { ...meta, data };
           }
           if (!response.headers.get('content-type')?.includes('text/event-stream')) {
-            await response.body?.cancel();
+            // Some providers send a JSON quota denial with HTTP 200 instead
+            // of opening a stream. Handle it before the generic SSE error.
+            if (freePlan(provider)) {
+              let reply;
+              try { reply = await readJSON(response, Math.min(this.config.maxResponseBytes, 256 * 1024)); } catch { checkAbort(); }
+              if (planFailure(provider, 200, reply)) {
+                throw upstreamError(provider, errorStatus(reply.error?.status), reply, response.headers.get('retry-after'), this.config.cooldownMs);
+              }
+            } else await response.body?.cancel();
             throw new GatewayError('上游未返回 SSE 响应', { status: 502, code: 'invalid_upstream_response', retryable: true });
           }
           const iterator = chatChunks(response, provider, this.config)[Symbol.asyncIterator]();
@@ -812,14 +1094,16 @@ export class Gateway {
             cleanup();
             Promise.resolve(iterator.return?.()).catch(() => {});
           };
-          const events = cancelOnClose(this.finishStream(converted, { root, attempt, dispose, cleanup, meta, provider, complete }), cancel);
+          const events = cancelOnClose(this.finishStream(converted, { root, attempt, dispose, cleanup, meta, provider, complete, usageLease }), cancel);
           return { ...meta, events, cancel, signal: root.signal };
         } catch (error) {
           attempt.abort();
           dispose();
-          checkAbort();
           const failure = error instanceof GatewayError ? error : attempt.signal.reason instanceof GatewayError ? attempt.signal.reason
             : new GatewayError(`服务商 ${provider.id} 连接失败`, { status: 502, code: 'upstream_connection_error', retryable: true, cause: error });
+          this.#checkAuthFailure(provider, failure);
+          checkAbort();
+          usageLease?.attemptFailed(failure);
           this.emit({ type: 'attempt_failed', ...meta, usage, code: failure.code, status: failure.status });
           if (!failure.retryable) throw failure;
           const rest = this.coolDown(provider, entry.publicID, failure);
@@ -841,7 +1125,11 @@ export class Gateway {
         }
       }
       checkAbort();
-      if (!attempts && !entries.length && !exhausted.size && !Number.isFinite(earliest)) throw noAvailableModel();
+      if (!attempts && !exhausted.size && !Number.isFinite(earliest) &&
+          (!entries.length || (product && entries.every(e => !this.#permitted(this.entries.get(e.publicID), product))))) {
+        if (product) throw new GatewayError('该产品没有符合权限、免费权益和任务要求的可用模型', { status: 503, code: 'no_available_model' });
+        throw noAvailableModel();
+      }
       if (exhausted.size && !failures) {
         throw new GatewayError('当前免费额度已用尽、受限或不可用，暂无可切换的来源', {
           status: 429, code: 'quota_exhausted', retryAfterMs: Number.isFinite(earliest) ? earliest : 0,
@@ -853,13 +1141,13 @@ export class Gateway {
         retryAfterMs: Number.isFinite(earliest) ? earliest : 1000,
       });
     } catch (error) {
-      cleanup();
+      await cleanup(error);
       if (error instanceof GatewayError) error.attempts = attempts;
       throw error;
     }
   }
 
-  async *finishStream(converted, { root, attempt, dispose, cleanup, meta, provider, complete }) {
+  async *finishStream(converted, { root, attempt, dispose, cleanup, meta, provider, complete, usageLease }) {
     try {
       for await (const event of converted) {
         if (root.signal.aborted) throw root.signal.reason;
@@ -867,6 +1155,9 @@ export class Gateway {
       }
       complete();
     } catch (error) {
+      this.#checkAuthFailure(provider, error);
+      usageLease?.attemptFailed(root.signal.reason ?? error);
+      await cleanup(error);
       this.emit({ type: 'stream_failed', ...meta, code: error.code ?? 'upstream_stream_interrupted' });
       if (root.signal.aborted) throw root.signal.reason;
       if (error.retryable || error.code === 'upstream_stream_incomplete' || !(error instanceof GatewayError)) {
@@ -876,29 +1167,63 @@ export class Gateway {
     } finally {
       attempt.abort();
       dispose();
-      cleanup();
+      await cleanup();
     }
   }
 
-  async videoResult(id, { content = false, index, clientId, signal } = {}) {
+  async videoResult(id, { content = false, index, clientId: caller, signal, productId } = {}) {
+    const { product, clientId } = this.#identity(productId, caller);
     const job = this.videos.lookup(id, clientId);
     const state = this.states.get(job.providerID);
     const provider = state?.provider;
     if (state?.account !== job.account) throw new GatewayError('视频任务不存在或已过期', { status: 404, code: 'video_not_found' });
     if (!provider || provider.catalogOnly || this.closed) throw new GatewayError('视频任务来源不可用', { status: 503, code: 'provider_unavailable' });
+    let entry = this.entries.get(provider.id + '/' + job.modelID);
+    if ((product || provider.pricePolicy) && (!this.#permitted(entry, product) || !supports(entry, 'video'))) {
+      throw new GatewayError('视频任务来源授权或免费权益已失效', { status: 403, code: 'model_not_enabled' });
+    }
     if (index != null && (!content || !/^\d{1,3}$/.test(index))) throw invalid('无效的视频序号');
+    if (job.videoID && content) throw invalid('Agnes 视频完成后，请从任务查询结果的 url 获取视频');
     if (this.activeRequests.size >= this.config.maxConcurrency) {
       throw new GatewayError('网关当前并发已满', { status: 429, code: 'gateway_busy' });
     }
+    let lease, failure, usageLease;
     const root = new AbortController();
     this.activeRequests.add(root);
     const stop = AbortSignal.any([root.signal, AbortSignal.timeout(this.config.attemptTimeoutMs), ...(signal ? [signal] : [])]);
+    const shared = this.sharedBudget && new SharedReservation(this.sharedBudget, product, randomUUID(), this.config.attemptTimeoutMs, stop);
     try {
+      stop.throwIfAborted();
+      if (product && this.#stale(provider)) {
+        await this.#renewCatalog(provider, stop);
+        entry = this.entries.get(entry.publicID);
+        if (this.#stale(provider) || !this.#permitted(entry, product) || !supports(entry, 'video')) {
+          throw new GatewayError('视频任务来源授权或免费权益已失效', { status: 403, code: 'model_not_enabled' });
+        }
+      }
+      if (shared) await this.productUsage.reserveShared(product, shared);
+      stop.throwIfAborted();
+      if (product) usageLease = this.productUsage.begin(product);
+      if (usageLease) {
+        usageLease.assertActive();
+        lease = this.acquire(entry);
+        if (!lease.release) throw new GatewayError('视频任务来源额度不足或繁忙', {
+          status: 429, code: lease.reason ? 'quota_exhausted' : 'all_upstreams_busy', retryAfterMs: lease.retryAfterMs,
+        });
+        if (shared && provider.quota && !await shared.upstream(provider)) {
+          throw new GatewayError('视频任务来源额度已耗尽', { status: 429, code: 'quota_exhausted' });
+        }
+        if (!this.#permitted(entry, product) || this.#stale(provider) || this.entries.get(entry.publicID) !== entry) {
+          throw new GatewayError('视频任务来源已变更', { status: 403, code: 'model_not_enabled' });
+        }
+        usageLease.attempt(provider.id, entry.id);
+      }
       const path = '/videos/' + encodeURIComponent(job.upstreamID) + (content ? '/content' : '') + (index != null ? '?index=' + index : '');
       const response = provider.plugin
         ? await this.plugins.get(provider.id).request({ model: job.modelID }, randomUUID(), stop, undefined, 'video',
-          { id: job.upstreamID, content, index })
-        : await this.fetch(provider.baseURL + path, { headers: auth(provider), redirect: 'error', signal: stop });
+          { id: job.upstreamID, content, index }, product)
+        : await this.fetch(job.videoID ? agnesVideoURL(provider, job) : provider.baseURL + path,
+          { headers: auth(provider), redirect: 'error', signal: stop });
       if (!response.ok) {
         await response.body?.cancel();
         throw upstreamError(provider, response.status, {}, response.headers.get('retry-after'), this.config.cooldownMs);
@@ -911,8 +1236,16 @@ export class Gateway {
       const reply = await readJSON(response, this.config.maxResponseBytes);
       if (!reply || typeof reply !== 'object' || (reply.id && reply.id !== job.upstreamID)) throw invalidMedia();
       return { data: this.videos.present(id, reply) };
+    } catch (error) {
+      failure = error;
+      if (lease?.release) usageLease.attemptFailed(error);
+      this.#checkAuthFailure(provider, error);
+      throw error;
     } finally {
+      lease?.release?.();
+      usageLease?.finish(failure);
       this.activeRequests.delete(root);
+      await shared?.release();
     }
   }
 
@@ -938,6 +1271,7 @@ export class Gateway {
     this.quotas.close();
     clearInterval(this.refreshTimer);
     for (const request of this.activeRequests) request.abort(new GatewayError('网关正在关闭', { status: 503, code: 'gateway_closed' }));
+    this.productUsage.close();
     for (const plugin of this.plugins.values()) plugin.close();
   }
 }

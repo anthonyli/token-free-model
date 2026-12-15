@@ -269,13 +269,21 @@ test('桌面和 CLI 只展示可免费使用的模型和详情，未接入的免
     { ...open, id: 'active' }, { ...open, id: 'preview', catalogOnly: true },
   ] }));
   const { initial: { sources } } = await start(config);
+  // Former free candidates may appear only in the price diagnostics.
+  function checkCatalog({ priceStatus, ...source }) {
+    assert.doesNotMatch(JSON.stringify(source), /paid:free|no:free|unknown:free|hidden|other/);
+    assert.deepEqual(priceStatus.disabled.map(m => m.id).sort(), ['no:free', 'paid:free', 'unknown:free']);
+    assert.ok(priceStatus.disabled.every(m => m.reason && Array.isArray(m.outputs)));
+    assert.doesNotMatch(JSON.stringify(priceStatus), /hidden|other/);
+  }
   for (const name of ['models', 'catalog']) {
     const args = [bin, name, '--config', config];
     if (process.versions.bun) args.unshift('--no-env-file');
     const { stdout } = await promisify(execFile)(process.execPath, args, { cwd, env: { HOME: cwd, TMPDIR: cwd } });
-    assert.doesNotMatch(stdout, /paid:free|no:free|unknown:free|hidden|other/);
     const output = JSON.parse(stdout);
     const rows = name === 'models' ? output.sources : output;
+    if (name === 'models') assert.doesNotMatch(JSON.stringify(output.models), /paid:free|no:free|unknown:free|hidden|other/);
+    rows.forEach(checkCatalog);
     assert.deepEqual(rows.map(s => s.modelDetails), sources.map(s => s.modelDetails));
   }
   assert.deepEqual(sources[0].enabledModels, ['m:free']);
@@ -284,6 +292,6 @@ test('桌面和 CLI 只展示可免费使用的模型和详情，未接入的免
   for (const source of sources) {
     assert.deepEqual(source.modelDetails.map(m => m.id), ['m:free', 'pic:free']);
     assert.deepEqual(source.modelTypes.map(m => m.id), ['m:free', 'pic:free']);
-    assert.doesNotMatch(JSON.stringify(source), /paid:free|no:free|unknown:free|hidden|other/);
+    checkCatalog(source);
   }
 });

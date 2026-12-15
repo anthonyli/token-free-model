@@ -2,12 +2,16 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { dataDirectory } from './data-directory.js';
+import { channelConfig } from './channel-config.js';
 import { readDesktopGroups, readDesktopKilo, readPrivateSettings } from './desktop-settings.js';
 import { applyPluginSettings } from './plugin-settings.js';
 import { defaultConfig } from './presets.js';
+import { freeSources } from './free-sources.js';
+import { attachFreeKeys } from './free-keys.js';
+import { accountSources, envPrefix, isCloudAccount } from './channel-presets.js';
 
-const managed = ['openrouter', 'agnes', 'nvidia', 'ark', 'groq', 'gemini', 'siliconflow', 'modelscope'];
-const preset = new Set(['openrouter', 'agnes', 'nvidia']);
+const preset = new Set(['openrouter', 'agnes', 'agnes-cn', 'nvidia', ...Object.keys(freeSources)]);
+const managed = [...preset, 'ark', 'groq', 'gemini', 'siliconflow', 'modelscope', ...Object.keys(accountSources)];
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
 
 function workspaceDirectory(env) {
@@ -57,12 +61,12 @@ export function settingsFlags() {
   if (path) flags.GATEWAY_CONFIG = true;
   if (configFile) flags[configFile] = true;
   for (const id of managed) {
-    for (const suffix of ['API_KEY', 'MODELS', 'DAILY', 'MONTHLY', 'TOTAL', 'EXPIRES_AT', 'TRIAL']) {
-      const name = id.toUpperCase() + '_' + suffix;
+    for (const suffix of ['API_KEY', 'MODELS', 'DAILY', 'MONTHLY', 'TOTAL', 'EXPIRES_AT', 'TRIAL', 'ACCOUNT_ID', 'FREE']) {
+      const name = envPrefix(id) + '_' + suffix;
       if (!env[name]) continue;
       flags[name] = true;
       if (process.env[name]) flags[name + '_PROCESS'] = true;
-      if (suffix === 'TRIAL' && env[name] === '1') flags[name + '_ON'] = true;
+      if ((suffix === 'TRIAL' || suffix === 'FREE') && env[name] === '1') flags[name + '_ON'] = true;
     }
   }
   return flags;
@@ -89,10 +93,17 @@ function applyProviders(env, entries) {
   const invalid = () => { throw new Error('providers.local.json 中的渠道配置无效'); };
   for (const [id, entry] of Object.entries(entries)) {
     if (!managed.includes(id) || !entry || typeof entry !== 'object' ||
-        Object.keys(entry).some(k => !['key', 'models', 'daily'].includes(k) || typeof entry[k] !== 'string')) invalid();
+        Object.keys(entry).some(k => !['key', 'models', 'daily', 'accountId'].includes(k) || typeof entry[k] !== 'string')) invalid();
+    if (freeSources[id]?.anonymous) {
+      if (entry.key !== '' || Object.keys(entry).length !== 1) invalid();
+      env[envPrefix(id) + '_FREE'] ||= '1';
+      continue;
+    }
     const key = entry.key?.trim();
     const models = entry.models?.trim();
     const capped = !preset.has(id);
+    const account = !!freeSources[id]?.accountLabel;
+    if (account ? !isCloudAccount(entry.accountId) || entry.accountId === key : entry.accountId !== undefined) invalid();
     if (!key || !/^[!-~]{1,4096}$/.test(key)) invalid();
     let ids;
     if (capped) {
@@ -102,12 +113,13 @@ function applyProviders(env, entries) {
       if (ids.some(m => !m || m === key || Buffer.byteLength(m) > 512 || /[\s\p{Cc}]/u.test(m)) ||
           new Set(ids).size !== ids.length) invalid();
     } else if (models || entry.daily) invalid();
-    const prefix = id.toUpperCase() + '_';
-    const trial = id === 'ark' || id === 'nvidia';
-    if (env[prefix + 'API_KEY'] || (capped && (env[prefix + 'MODELS'] || env[prefix + 'DAILY'])) ||
+    const prefix = envPrefix(id) + '_';
+    const trial = id === 'ark' || id === 'nvidia' || id.startsWith('agnes') || Object.hasOwn(freeSources, id) || Object.hasOwn(accountSources, id);
+    if (env[prefix + 'API_KEY'] || (account && env[prefix + 'ACCOUNT_ID']) || (capped && (env[prefix + 'MODELS'] || env[prefix + 'DAILY'])) ||
         (trial && env[prefix + 'TRIAL'] && env[prefix + 'TRIAL'] !== '1')) continue;
     env[prefix + 'API_KEY'] = key;
     if (trial) env[prefix + 'TRIAL'] = '1';
+    if (account) env[prefix + 'ACCOUNT_ID'] = entry.accountId;
     if (capped) {
       env[prefix + 'MODELS'] = ids.join(',');
       env[prefix + 'DAILY'] = entry.daily;
@@ -127,6 +139,7 @@ function workspacePresets(env, dir, { desktop, catalog = false }) {
     catalog: catalog || (desktop && env.PUBLIC_CATALOG !== '0'),
     kilo, probeLocal: !desktop,
   });
+  attachFreeKeys(config.providers, env, dir);
   config.providers.push(...applyPluginSettings(env, dir));
   return config;
 }
@@ -141,6 +154,11 @@ export function loadWorkspace({ catalog = false, desktop = false, ...options } =
   } else {
     config = workspacePresets(env, dir, { catalog, desktop });
     config.groups = readDesktopGroups(dir);
+  }
+  const file = env.TFM_PRICING_FILE ? resolve(dirname(dir), env.TFM_PRICING_FILE) : join(dir, 'pricing.json');
+  if (config.pricing === undefined && (env.TFM_PRICING_FILE || stat(file))) {
+    config.pricing = channelConfig('pricing.json', file);
+    if (!path) config.refreshIntervalMs = config.pricing.intervalMs;
   }
   return { env, path, dir, config: withQuotaFile(config, env, dir) };
 }

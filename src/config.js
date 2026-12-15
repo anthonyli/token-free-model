@@ -1,7 +1,11 @@
 import { GatewayError } from './errors.js';
-import { normalizeGroups } from './groups.js';
+import { builtinRoutes, normalizeGroups } from './groups.js';
 import { isDeepStrictEqual } from 'node:util';
 import { normalizeQuota } from './quota.js';
+import { normalizeEntitlements, noConflictingCharges } from './entitlements.js';
+import { freeSources, validateFreeSource } from './free-sources.js';
+import { configureFreeKey } from './free-keys.js';
+import { normalizePricing, pricePolicy, pricing } from './pricing.js';
 import { pluginRoot, validatePackage } from './plugin-packages.js';
 import { resolve } from 'node:path';
 
@@ -57,9 +61,56 @@ function capabilities(value = {}) {
   return { ...value };
 }
 
+// Product policies are indexed by environment variable name, never by the
+// secret. A model may be temporarily absent from a dynamic catalog.
+function normalizeProducts(server, providers, groups) {
+  const { products: value, keyGroups = {}, apiKeyEnvs } = server ?? {};
+  const products = new Map();
+  if (!keyGroups || typeof keyGroups !== 'object' || Array.isArray(keyGroups)) bad('server.keyGroups 必须是对象');
+  if ((apiKeyEnvs || Object.keys(keyGroups).length) && value === undefined) bad('请为每把产品 Key 配置 server.products');
+  if (value === undefined) return products;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) {
+    bad('server.products 必须是非空产品配置');
+  }
+  const providerIDs = new Set(providers.map(p => p.id));
+  const groupIDs = new Set(Object.keys(groups));
+  for (const route of builtinRoutes({ providers, groups })) {
+    groupIDs.add(route.id.slice(6));
+    groupIDs.add(route.alternate.slice(6));
+  }
+  for (const [name, names] of Object.entries(keyGroups)) {
+    if (!Object.hasOwn(value, name) || !Array.isArray(names) || !names.length || names.some(id => !groupIDs.has(id))) {
+      bad('server.keyGroups 需要已配置的产品和有效的分组名');
+    }
+  }
+  for (const [id, options] of Object.entries(value)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(id) || !options || typeof options !== 'object' ||
+        Object.keys(options).some(k => !['models', 'quota', 'maxConcurrency'].includes(k))) {
+      bad('server.products 的密钥变量名或配置字段无效');
+    }
+    const { models, quota, maxConcurrency } = options;
+    if (!Array.isArray(models) || !models.length) bad('产品必须指定允许的完整 渠道/模型ID');
+    const allowed = new Map();
+    for (const model of models) {
+      if (typeof model !== 'string' || !/^[a-z0-9._-]+\/[^\r\n*]{1,512}$/.test(model) || model.trim() !== model) {
+        bad('产品 models 只接受完整 渠道/模型ID，不支持通配符');
+      }
+      const name = model.split('/', 1)[0];
+      if (!providerIDs.has(name) || name === 'group') bad('产品 models 只能引用已配置的实际渠道');
+      if (!allowed.has(name)) allowed.set(name, new Set());
+      allowed.get(name).add(model.slice(name.length + 1));
+    }
+    const names = Object.hasOwn(keyGroups, id) ? [...new Set(keyGroups[id])] : undefined;
+    products.set(id, { id, allowed, groups: names, quota: normalizeQuota(quota),
+      maxConcurrency: maxConcurrency === undefined ? undefined : integer(maxConcurrency, 0, '产品 maxConcurrency', 1, 10_000) });
+  }
+  return products;
+}
+
 export function normalizeConfig(input, env = process.env, { allowEmptyProviders = false } = {}) {
   if (!input || !Array.isArray(input.providers) || (!allowEmptyProviders && !input.providers.length)) bad('至少需要一个 providers 配置');
   const seen = new Set();
+  const prices = normalizePricing(input.pricing === undefined ? pricing : input.pricing);
   const quotas = new Map();
   if (input.pluginDir !== undefined && (typeof input.pluginDir !== 'string' || !input.pluginDir.trim())) bad('pluginDir 无效');
   const providers = input.providers.map((p) => {
@@ -74,7 +125,8 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
     if (plugin?.anonymous && (p.apiKey || p.apiKeyEnv)) bad('匿名插件不能配置密钥');
     const local = localKinds.has(kind);
     const priced = ['openrouter', 'kilo'].includes(kind);
-    if (!plugin && !local && !priced && !['openai', 'allowance'].includes(kind)) bad(`服务商 ${p.id} 的 kind 无效`);
+    const curated = kind === 'agnes' || kind === 'curated';
+    if (!plugin && !local && !priced && !curated && !['openai', 'allowance'].includes(kind)) bad(`服务商 ${p.id} 的 kind 无效`);
     let base;
     try { if (!plugin) base = new URL(p.baseURL ?? env[p.baseURLEnv]); } catch { bad(`服务商 ${p.id} 缺少有效的 baseURL`); }
     if (base && (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash)) {
@@ -92,6 +144,8 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
     if (p.catalogOnly !== undefined && typeof p.catalogOnly !== 'boolean') bad(`服务商 ${p.id} 的 catalogOnly 必须是布尔值`);
     if (p.quotaGroup !== undefined && (typeof p.quotaGroup !== 'string' || !p.quotaGroup || p.quotaGroup.length > 128)) bad(`服务商 ${p.id} 的 quotaGroup 无效`);
     if (p.models !== undefined && !Array.isArray(p.models)) bad(`服务商 ${p.id} 的 models 必须是数组`);
+    if (curated && !p.models?.length) bad(`服务商 ${p.id} 需要明确的模型名单`);
+    if (curated && (p.free !== true || !noConflictingCharges(p))) bad(`服务商 ${p.id} 需明确免费且无收费冲突`);
     const quotaGroup = p.quotaGroup ?? p.id;
     const quota = normalizeQuota(p.quota);
     if (quota) {
@@ -113,16 +167,20 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
       }
       modelIDs.add(m.id);
       if (m.free !== undefined && typeof m.free !== 'boolean') bad(`服务商 ${p.id} 的模型 free 必须是布尔值`);
-      const modalities = {};
+      if (m.directOnly !== undefined && typeof m.directOnly !== 'boolean') bad('directOnly 必须是布尔值');
+      const modalities = m.directOnly ? { directOnly: true } : {};
+      if (curated && m.expiresAt !== undefined) modalities.expiresAt = m.expiresAt;
       for (const field of ['inputs', 'outputs']) {
         if (m[field] === undefined) continue;
         if (!Array.isArray(m[field]) || !m[field].length || m[field].some(v =>
           !['text', 'image', 'video', 'audio', 'embedding', 'rerank'].includes(v))) bad(`模型 ${field} 无效`);
         modalities[field] = [...new Set(m[field])];
       }
-      return { id: m.id, free: m.free ?? free, capabilities: { ...inherited, ...capabilities(m.capabilities) }, ...modalities };
+      if (curated && (!modalities.outputs || !noConflictingCharges(m))) bad(`服务商 ${p.id} 的名单需指定输出类型且不含计费项`);
+      return { id: m.id, free: m.free ?? free, capabilities: { ...inherited, ...capabilities(m.capabilities) }, ...modalities,
+        ...(p.entitlements && !noConflictingCharges(m) && { productEligible: false }) };
     });
-    return {
+    const provider = {
       id: p.id,
       kind,
       plugin,
@@ -134,12 +192,28 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
       free,
       capabilities: inherited,
       models,
-      discover: p.discover ?? (local || priced || !!plugin || p.models === undefined),
+      discover: p.discover,
       priority: integer(p.priority, local ? 10 : 100, `${p.id}.priority`, 0, 100_000),
       maxConcurrency: integer(p.maxConcurrency, plugin?.mode === 'task' ? 1 : 2, `${p.id}.maxConcurrency`, 1, plugin?.mode === 'task' ? 1 : 1000),
       requestsPerMinute: integer(p.requestsPerMinute, 0, `${p.id}.requestsPerMinute`, 0, 100_000),
       quotaGroup,
     };
+    if (curated) provider.discover = validateFreeSource(provider);
+    else provider.discover ??= local || priced || !!plugin || p.models === undefined;
+    // Public page previews work without a credential. A preview can never
+    // send a request to the generation endpoint or be promoted in-place.
+    if (!provider.catalogOnly || provider.discover || kind === 'curated') {
+      const policy = pricePolicy(provider, prices);
+      if (policy && (!provider.catalogOnly || provider.discover || policy.source === 'page')) {
+        provider.pricePolicy = policy;
+        provider.discover = policy.source !== 'unavailable';
+        // An extra price feed cannot replace the account's own plan check.
+        if (kind === 'curated' && freeSources[p.id].credit && policy.source !== 'unavailable') policy.requirePlan = true;
+        if (policy.evidence === 'agnesPage' || policy.requirePlan) configureFreeKey(provider, p);
+      }
+    }
+    provider.entitlements = normalizeEntitlements(p.entitlements, provider);
+    return provider;
   });
   for (const provider of providers) provider.quota = quotas.get(provider.quotaGroup);
   if (input.quotaFile !== undefined && (typeof input.quotaFile !== 'string' || !input.quotaFile.trim() || input.quotaFile === ':memory:')) {
@@ -152,6 +226,7 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
   if (seen.has('group') && Object.keys(groups).length) bad('使用分组时请将名为 group 的渠道改名');
   return {
     providers: providers.sort((a, b) => a.priority - b.priority),
+    products: normalizeProducts(input.server, providers, groups),
     groups,
     routing: routingOptions(input.routing),
     quotaFile: input.quotaFile,
@@ -165,7 +240,8 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
     maxAttempts: integer(input.maxAttempts, 3, 'maxAttempts', 1, 100),
     maxConcurrency: integer(input.maxConcurrency, 20, 'maxConcurrency', 1, 10_000),
     maxResponseBytes: integer(input.maxResponseBytes, 8 * 1024 * 1024, 'maxResponseBytes', 1024, 64 * 1024 * 1024),
-    refreshIntervalMs: integer(input.refreshIntervalMs, 0, 'refreshIntervalMs', 0),
+    pricing: prices,
+    refreshIntervalMs: Math.min(integer(input.refreshIntervalMs, 0, 'refreshIntervalMs', 0) || prices.intervalMs, prices.intervalMs),
     server: input.server ?? {},
   };
 }

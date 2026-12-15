@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createGateway } from '../src/index.js';
 import { normalizeConfig } from '../src/config.js';
-import { PluginHost } from '../src/plugin-host.js';
+import { PluginHost, pluginModel } from '../src/plugin-host.js';
+import { openAdapter } from '../src/plugin-adapter.js';
 import { pluginCommand } from '../src/plugin-cli.js';
 import { upstream, bodyOf, reply, event, streamReply, deferred, provider } from './helpers.js';
 
@@ -44,6 +45,8 @@ export async function Example({ magpie, client, directory }) {
       return {
         chat: { free: true, api: {id: 'alias'}, rate: 'x0.0' },
         paid: { free: true, cost: { output: 1 } },
+        perToken: { free: true, input_cost_per_token: 0.05 },
+        conflict: { free: true, is_free: false },
         unknown: { cost: { input: 0, output: 0 } },
         marked: { free: false },
         billed: { free: true, rate: 'x1.0' },
@@ -59,12 +62,12 @@ export async function Example({ magpie, client, directory }) {
   };
 }
 `;
-function install(t) {
+function install(t, name = 'example-plugin', code = fixture) {
   const root = mkdtempSync(join(tmpdir(), 'tfm-host-'));
-  const dir = join(root, 'node_modules', 'example-plugin');
+  const dir = join(root, 'node_modules', name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'example-plugin', version: '1.0.0', main: 'index.mjs' }));
-  writeFileSync(join(dir, 'index.mjs'), fixture);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version: '1.0.0', main: 'index.mjs' }));
+  writeFileSync(join(dir, 'index.mjs'), code);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
@@ -102,6 +105,30 @@ test('独立进程加载指定导出，映射模型和请求头，只选明确�
   let message = '';
   for await (const e of events) message += e.choices[0]?.delta?.content ?? '';
   assert.equal(message, '流式回答');
+});
+
+test('WorkBuddy 流的空结束原因按未结束处理，仍拒绝未知原因、缺少终止和其他插件的空串', async t => {
+  const url = await upstream(t, async (req, res) => {
+    const mode = (await bodyOf(req)).messages[0].content;
+    res.setHeader('Content-Type', 'text/event-stream');
+    event(res, { role: 'assistant' }, '');
+    event(res, { content: 'OK' }, '');
+    if (mode !== 'missing') event(res, {}, mode);
+    res.end('data: [DONE]\n\n');
+  });
+  const name = '@magpie-community/opencode-workbuddy-auth';
+  const pluginDir = install(t, name, fixture.replaceAll('example', 'workbuddy'));
+  const g = await create(t, [source(url, { package: name, provider: 'workbuddy' })], { pluginDir });
+  const read = async (gateway, mode) => Array.fromAsync(await gateway.chatCompletions(input('account/chat', mode, true)));
+  const chunks = await read(g, 'stop');
+  assert.equal(chunks[1].choices[0].delta.content, 'OK');
+  assert.deepEqual(chunks.map(c => c.choices[0].finish_reason), [null, null, 'stop']);
+  const responses = await Array.fromAsync(await g.responses({ model: 'account/chat', input: 'stop', stream: true }));
+  assert.equal(responses.at(-1).response.output_text, 'OK');
+  await assert.rejects(read(g, 'surprise'), { code: 'invalid_upstream_response' });
+  await assert.rejects(read(g, 'missing'), { code: 'upstream_stream_incomplete' });
+  const other = await create(t, [source(url)]);
+  await assert.rejects(read(other, 'stop'), { code: 'invalid_upstream_response' });
 });
 
 test('多轮对话给插件稳定的会话别名，来源和请求分别隔离，无会话时回退到请求 ID', async (t) => {
@@ -142,18 +169,115 @@ test('插件额度拒绝后立即跳到另一组，并应用 Retry-After', async
   assert.ok(g.sources()[0].cooldownUntil > Date.now() + 50_000);
 });
 
-test('未标价和付费模型只有在显式使用额度、白名单、请求预算齐全时可用', async (t) => {
-  const url = await upstream(t, (_, res) => reply(res, 'trial'));
+test('试用额度、白名单和请求预算都不能放行未标价或付费模型', async (t) => {
+  let calls = 0;
+  const url = await upstream(t, (_, res) => { calls++; reply(res, 'trial'); });
   const trial = { ...source(url), models: ['unknown', 'billed'], quota: { totalRequests: 1 } };
   const strict = await create(t, [trial]);
   assert.deepEqual(strict.sources()[0].enabledModels, []);
   trial.plugin.useAllowance = true;
+  trial.plugin.settings.free_only = false;
   assert.throws(() => normalizeConfig({providers: [{ ...trial, quota: undefined }]}), /quota/);
   assert.throws(() => normalizeConfig({providers: [{ ...trial, models: undefined }]}), /models/);
   const backup = await upstream(t, (_, res) => reply(res, 'backup'));
   const g = await create(t, [trial, provider('backup', backup)]);
-  assert.equal(text(await g.chatCompletions(input())), 'trial');
+  assert.deepEqual(g.sources()[0].enabledModels, []);
+  for (const id of trial.models) await assert.rejects(g.chatCompletions(input('account/' + id)));
   assert.equal(text(await g.chatCompletions(input())), 'backup');
+  assert.equal(calls, 0);
+});
+
+test('进程只认可配置指定的布尔免费标记，错误价格、缺少标记和过期目录均停用', async t => {
+  let calls = 0;
+  const url = await upstream(t, (_, res) => { calls++; reply(res); });
+  const root = install(t, 'example-plugin', fixture.replace('chat: { free: true', `
+    missing: { free: true }, wrong: { is_free: 'true' }, bad: { is_free: true, priced: true },
+    chat: { is_free: true`));
+  const pricePolicy = { source: 'plugin', flag: 'is_free', maxAgeMs: 60_000 };
+  const p = { ...source(url, { useAllowance: true, settings: { url, free_only: false } }), models: [], pricePolicy };
+  const host = new PluginHost(root, p);
+  t.after(() => host.close());
+  const signal = AbortSignal.timeout(5000);
+  const rows = await host.catalog(signal);
+  assert.deepEqual(rows.filter(row => row.free && row.priced === false).map(row => row.id), ['chat']);
+  const row = rows.find(row => row.id === 'chat');
+  for (const invalid of [{ priced: undefined }, { priced: 0 }, { free: 'true' }]) {
+    assert.equal(pluginModel(p, { ...row, ...invalid }).free, false);
+  }
+  const request = id => host.request(input(id), 'r', signal);
+  assert.equal(text(await (await request('chat')).json()), 'OK');
+  for (const id of ['missing', 'wrong', 'bad']) {
+    await assert.rejects(request(id));
+    await assert.rejects(host.call('request', { body: input(id) }, signal));
+  }
+  t.mock.method(Date, 'now', () => host.priceExpiresAt);
+  await assert.rejects(request('chat'));
+  assert.equal(calls, 1);
+});
+
+async function priceAdapter(t, settings) {
+  const directory = install(t, 'example-plugin', `
+    export function Example({magpie}) {
+      const { rows, headers, send } = magpie.options();
+      return {
+        provider: { id: 'example', models: rows },
+        auth: { provider: 'example', loader: () => ({ baseURL: 'https://example.invalid', fetch: send }) },
+        'chat.headers': headers
+      };
+    }`);
+  return openAdapter({
+    directory, entry: join(directory, 'node_modules', 'example-plugin', 'index.mjs'), provider: 'example',
+    anonymous: true, settings, pricePolicy: { source: 'plugin', flag: 'isFree', maxAgeMs: 1000 },
+  });
+}
+
+test('个人和媒体请求在异步钩子之后遇到涨价、撤销免费或价格到期时不发出', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let change, row, calls = 0;
+  const adapter = await priceAdapter(t, {
+    rows: () => ({ m: row }),
+    headers: ({ model }) => change(model),
+    send: () => { calls++; },
+  });
+  for (const type of ['text', 'image', 'video', 'audio']) {
+    for (change of [() => { row.rate = 'x1'; }, model => { model.isFree = false; }, () => { now += 1000; }]) {
+      row = { isFree: true, modalities: { output: [type] } };
+      await adapter.catalog();
+      await assert.rejects(adapter.request({ body: input('m'), type }), /unverified price|price changed/);
+    }
+  }
+  assert.equal(calls, 0);
+});
+
+test('目录刷新异常立即撤销旧价格，在途请求和迟到的旧目录都不能继续使用', async t => {
+  const started = deferred(), resume = deferred(), old = deferred();
+  let calls = 0;
+  let rows = { m: { isFree: true } };
+  const adapter = await priceAdapter(t, {
+    rows: () => rows,
+    headers: () => { started.resolve(); return resume.promise; },
+    send: () => { calls++; },
+  });
+  const request = () => adapter.request({ body: input('m') });
+  await adapter.catalog();
+  const pending = request();
+  await started.promise;
+  rows = old.promise;
+  const earlier = adapter.catalog();
+  await new Promise(resolve => setImmediate(resolve));
+  rows = { m: { isFree: true }, [Symbol.for('magpie.fellBack')]: true };
+  await assert.rejects(adapter.catalog(), /invalid or stale/);
+  resume.resolve();
+  await assert.rejects(pending, /unverified price/);
+  old.resolve({ m: { isFree: true } });
+  await assert.rejects(earlier, /stale catalog/);
+  await assert.rejects(request(), /unavailable model/);
+  assert.equal(calls, 0);
+  rows = { m: { isFree: true } };
+  await adapter.catalog();
+  await request();
+  assert.equal(calls, 1);
 });
 
 test('任务插件仅允许手动完整模型 ID，禁止自动重试和并发', async (t) => {

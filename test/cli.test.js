@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { startGatewayServer } from '../src/index.js';
 import { systemProxy } from '../src/cli.js';
-import { deferred, provider, reply, upstream } from './helpers.js';
+import { deferred, productFixture, provider, reply, upstream } from './helpers.js';
 
 const launch = promisify(execFile);
 const bin = fileURLToPath(new URL('../bin/server.js', import.meta.url));
@@ -66,7 +66,7 @@ test('tfm models 和 catalog 兼容旧参数，命令行配置覆盖 .env', asyn
 
 test('tfm start 读取 .env，环境变量优先，支持多个产品 Key 和 SIGTERM', async t => {
   const { run, config, options, envFile } = await directory(t);
-  await writeFile(config, JSON.stringify({ server: { apiKeyEnvs: ['APP_A', 'APP_B'] }, providers }));
+  await writeFile(config, JSON.stringify(productFixture(t, { server: { apiKeyEnvs: ['APP_A', 'APP_B'] }, providers })));
   await writeFile(envFile, 'GATEWAY_CONFIG=settings.json\nAPP_A=old-app-key\nAPP_B="app-b-key"\nPORT=invalid\n');
   const child = spawn(process.execPath, [...cli, 'start'], {
     ...options, env: { ...options.env, APP_A: 'app-a-key', PORT: '0' },
@@ -147,7 +147,8 @@ test('程序化启动复用网关，主 Key 和额外 Key 同时可用，关闭�
     await finish.promise;
     reply(res);
   });
-  const options = { quotaFile: join(cwd, 'quotas.sqlite'), server: { port: 0, apiKeyEnvs: ['PRODUCT_KEY'] }, providers: [provider('fake', target)] };
+  const options = productFixture(t, { quotaFile: join(cwd, 'quotas.sqlite'),
+    server: { port: 0, apiKeyEnvs: ['GATEWAY_API_KEY', 'PRODUCT_KEY'] }, providers: [provider('fake', target)] });
   const running = await startGatewayServer(options, { env: { GATEWAY_API_KEY: 'primary-key', PRODUCT_KEY: 'product-key' } });
   t.after(() => { finish.resolve(); return running.shutdown(); });
   const models = await fetch(running.baseURL + '/models', { headers: { Authorization: 'Bearer primary-key' } });

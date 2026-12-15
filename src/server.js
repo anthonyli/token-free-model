@@ -2,7 +2,6 @@ import { once } from 'node:events';
 import { loadWorkspace, withQuotaFile } from './workspace.js';
 import { createGateway } from './gateway.js';
 import { createGatewayServer } from './http.js';
-import { builtinRoutes } from './groups.js';
 
 export function serverAddress(config, env, desktop = false) {
   const host = desktop ? '127.0.0.1' : env.HOST ?? config.server?.host ?? '127.0.0.1';
@@ -12,15 +11,16 @@ export function serverAddress(config, env, desktop = false) {
   return { host: host === 'localhost' ? '127.0.0.1' : host, port };
 }
 
-function access({ apiKeyEnv, apiKeyEnvs, keyGroups = {} }, env, host, desktop, config) {
+function access({ apiKeyEnv, apiKeyEnvs, products }, env, host, desktop) {
   const policy = env.GATEWAY_LOCAL_NO_KEY;
   if (policy !== undefined && !['0', '1'].includes(policy)) throw new Error('GATEWAY_LOCAL_NO_KEY 只能为 0 或 1');
   if (apiKeyEnvs !== undefined && (!Array.isArray(apiKeyEnvs) || !apiKeyEnvs.length)) {
     throw new Error('server.apiKeyEnvs 必须是非空的环境变量名数组');
   }
   const primary = apiKeyEnv === undefined ? 'GATEWAY_API_KEY' : apiKeyEnv;
-  const required = [...(apiKeyEnvs ?? [])];
-  if (apiKeyEnv !== undefined || (env[primary] && !required.includes(primary))) required.push(primary);
+  // Product deployments never pick up an unrestricted key left over by tfm init.
+  const required = [...(apiKeyEnvs ?? Object.keys(products ?? {}))];
+  if ((apiKeyEnv !== undefined || (products === undefined && env[primary])) && !required.includes(primary)) required.push(primary);
   const apiKeys = required.map((name) => {
     if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
       throw new Error('server.apiKeyEnv 或 server.apiKeyEnvs 的环境变量名无效');
@@ -33,28 +33,21 @@ function access({ apiKeyEnv, apiKeyEnvs, keyGroups = {} }, env, host, desktop, c
   });
   // HTTP session affinity uses the key's digest as the client identity.
   if (new Set(apiKeys).size !== apiKeys.length) throw new Error('不同产品必须使用独立的网关访问密钥，不能重复');
-  if (!keyGroups || typeof keyGroups !== 'object' || Array.isArray(keyGroups)) throw new Error('server.keyGroups 必须是对象');
-  const grants = new Map();
-  const groups = new Set(Object.keys(config.groups ?? {}));
-  for (const route of builtinRoutes(config)) {
-    groups.add(route.id.slice(6));
-    groups.add(route.alternate.slice(6));
-  }
-  for (const [name, ids] of Object.entries(keyGroups)) {
-    const index = required.indexOf(name);
-    if (index < 0) throw new Error('server.keyGroups 引用了未配置的网关密钥');
-    if (!Array.isArray(ids) || !ids.length || ids.some(id => !groups.has(id))) {
-      throw new Error('server.keyGroups 需要至少一个已配置的分组名');
+  const productKeys = new Map();
+  if (apiKeyEnvs || products !== undefined) {
+    if (!products || !required.length || required.length !== Object.keys(products).length ||
+        required.some(name => !Object.hasOwn(products, name))) {
+      throw new Error('请在 server.products 中为每把产品 Key 配置允许的 models，名单须与网关密钥变量一致');
     }
-    grants.set(apiKeys[index], [...new Set(ids)]);
+    required.forEach((name, i) => productKeys.set(apiKeys[i], name));
+    if (policy === '1') throw new Error('使用产品授权时不能开启本机免 Key');
   }
-  if (grants.size && policy === '1') throw new Error('使用分组授权时不能开启本机免 Key');
   const boundLocal = host === '127.0.0.1' || host === '::1';
-  const canToggleLocalNoKey = desktop && apiKeys.length > 0 && !grants.size && policy === undefined;
+  const canToggleLocalNoKey = desktop && apiKeys.length > 0 && !productKeys.size && policy === undefined;
   let localNoKey = boundLocal && (policy === '1' || (policy === undefined && !apiKeys.length));
   if (!localNoKey && !apiKeys.length) throw new Error(`当前监听地址或配置要求访问密钥，请设置 ${primary}`);
   return {
-    apiKeys, grants, canToggleLocalNoKey,
+    apiKeys, productKeys, canToggleLocalNoKey,
     localNoKey: () => localNoKey,
     setLocalNoKey(enabled) { if (canToggleLocalNoKey) localNoKey = enabled === true; },
   };
@@ -68,12 +61,12 @@ export async function startGatewayServer(config, { env = process.env, desktop = 
   const { server: settings = {} } = config;
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('server 必须是配置对象');
   if ('apiKey' in settings || 'apiKeys' in settings) throw new Error('请用 server.apiKeyEnv 或 server.apiKeyEnvs 引用环境变量');
-  const auth = access(settings, env, host, desktop, config);
+  const auth = access(settings, env, host, desktop);
   // The desktop editor must still start after the last channel is turned off.
   const gateway = await createGateway(config, { env, fetch, onEvent, allowEmptyProviders: desktop });
   try {
     const server = createGatewayServer(gateway, {
-      apiKeys: auth.apiKeys, grants: auth.grants, localNoKey: auth.localNoKey,
+      apiKeys: auth.apiKeys, productKeys: auth.productKeys, localNoKey: auth.localNoKey,
       allowedOrigins: settings.allowedOrigins, maxBodyBytes: settings.maxBodyBytes,
     });
     server.listen(port, host);

@@ -11,7 +11,8 @@ import { promisify } from 'node:util';
 import { createGateway } from '../src/index.js';
 
 const bin = fileURLToPath(new URL('../bin/server.js', import.meta.url));
-const args = process.versions.bun ? ['--no-env-file', bin] : [bin];
+const feed = new URL('./fixtures/workspace-catalog.mjs', import.meta.url);
+const args = process.versions.bun ? ['--no-env-file', '--preload', fileURLToPath(feed), bin] : ['--import', feed.href, bin];
 const id = 'plugin-independent';
 const pkg = 'independent-test-plugin';
 // No external service or login. The worker processes the request through the
@@ -125,7 +126,11 @@ test('独立插件跨 CLI、桌面、SDK 共用，在线启停只更新本来源
   const {sources} = await cli('models');
   assert.deepEqual(sources.find(p=>p.provider===id).enabledModels,['chat']);
   assert.doesNotMatch(JSON.stringify(sources),/mock-private-key/);
-  const gateway = await createGateway(undefined,{env});
+  const gateway = await createGateway(undefined, { env, fetch: async (url, init) => {
+    assert.equal(new URL(url).hostname, 'api.groq.com');
+    assert.equal(init.method, 'GET');
+    return Response.json({ data: [{ id: 'stay', free: true }] });
+  } });
   try { assert.ok(gateway.models().data.some(row=>row.id===id+'/chat')); }
   finally { gateway.close(); }
   assert.deepEqual(await cli('plugin','disable',id), {id,enabled:false});

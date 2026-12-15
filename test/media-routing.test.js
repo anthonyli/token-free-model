@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startGatewayServer } from '../src/index.js';
-import { bodyOf, provider, upstream } from './helpers.js';
+import { bodyOf, productFixture, provider, reviewed, upstream } from './helpers.js';
 
 const tasks = {
   image: { id: 'pic', path: '/images/generations', input: { prompt: '海边', size: '512x512' },
@@ -46,7 +46,7 @@ async function fixture(t, { inside = models, outside = models, router = false } 
     res.end(JSON.stringify(task.reply));
   });
   const source = (id, models, options) => provider(id, url + '/' + id, { models, ...options });
-  const providers = router ? [source('router', undefined, { kind: 'openrouter' })] : [
+  const providers = router ? [reviewed(source('router', undefined, { kind: 'openrouter' }), ['org/paint:free'])] : [
     source('paid', models, { free: false }), source('off', models, { catalogOnly: true }),
     source('outside', outside), source('inside', [reader, ...inside]),
   ];
@@ -54,10 +54,10 @@ async function fixture(t, { inside = models, outside = models, router = false } 
     mixed: ['inside/reader', 'paid/pic', 'off/pic', ...inside.map(m => 'inside/' + m.id)],
     private: ['outside/pic'],
   };
-  const running = await startGatewayServer({
+  const running = await startGatewayServer(productFixture(t, {
     providers, groups, cooldownMs: 1, routing: { waitMs: 0 },
     server: { port: 0, apiKeyEnvs: ['APP_KEY', 'FULL_KEY'], keyGroups: { APP_KEY: ['mixed'] } },
-  }, { env });
+  }), { env });
   t.after(() => running.shutdown({ timeoutMs: 100 }));
   const post = (task, model, key = env.APP_KEY, session, input = task.input) => {
     const headers = { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
@@ -174,11 +174,11 @@ test('视频任务使用原 Key、渠道和任务号查询，忽略第三方轮�
     }
     res.end(JSON.stringify({ id: 'job-7', status: 'completed', unsigned_urls: ['https://other.invalid/content'] }));
   });
-  const running = await startGatewayServer({
+  const running = await startGatewayServer(productFixture(t, {
     providers: [provider('studio', url, { models: [{ id: 'clip', outputs: ['video'] }] })],
     groups: { 设计: ['studio/clip'] },
     server: { port: 0, apiKeyEnvs: Object.keys(env), keyGroups: { APP_KEY: ['设计'] } },
-  }, { env });
+  }), { env });
   t.after(() => running.shutdown({ timeoutMs: 100 }));
   const auth = key => ({ Authorization: 'Bearer ' + key });
   const created = await fetch(running.baseURL + '/videos', {

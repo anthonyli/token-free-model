@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 import { GatewayError } from './errors.js';
 import { resolvePackage } from './plugin-packages.js';
+import { isVerified } from './entitlements.js';
+import { pricing } from './pricing.js';
 
 const worker = fileURLToPath(new URL('./plugin-worker.js', import.meta.url));
 const failure = (code = 'plugin_unavailable') => new GatewayError(
@@ -69,7 +71,7 @@ export class PluginHost {
       const p = this.pending.get(msg?.id);
       if (p) p.finish(msg.error ? failure(p.op === 'catalog' ? 'plugin_login_required' : undefined) : null, msg.result);
     });
-    this.ready = this.call('init', { ...plugin, entry, directory: this.directory, inspect,
+    this.ready = this.call('init', { ...plugin, pricePolicy: this.provider.pricePolicy, entry, directory: this.directory, inspect,
       apiKey: inspect ? undefined : apiKey }, signal).catch((e) => { this.stop(child); throw e; });
     return this.ready;
   }
@@ -96,14 +98,22 @@ export class PluginHost {
     });
   }
 
-  async catalog(signal) {
+  async catalog(signal, checkedAt = Date.now()) {
     if (this.listing) return waitFor(this.listing, signal);
+    // Revoke the old snapshot before starting any asynchronous work. A
+    // rejected refresh must not leave the previous prices available.
+    this.available = new Map();
     const load = async () => {
       await this.start(signal);
       const child = this.child;
-      const items = await this.call('catalog', null, signal);
-      if (this.child !== child) throw failure();
-      this.available = new Set(items.filter((m) => pluginModel(this.provider, m)?.free).map((m) => m.id));
+      const expiresAt = checkedAt + (this.provider.pricePolicy?.maxAgeMs ?? pricing.maxAgeMs);
+      const items = await this.call('catalog', { checkedAt }, signal);
+      const now = Date.now();
+      if (this.child !== child || now < checkedAt || now >= expiresAt) throw failure();
+      this.available = new Map(items.filter(m => pluginModel(this.provider, m)?.free)
+        .map(m => [m.id, m.productEligible === true]));
+      this.priceCheckedAt = checkedAt;
+      this.priceExpiresAt = expiresAt;
       return items;
     };
     const listing = this.listing = load();
@@ -111,11 +121,17 @@ export class PluginHost {
     finally { if (listing === this.listing) this.listing = null; }
   }
 
-  async request(body, requestID, signal, sessionID, type = 'text', video) {
+  async request(body, requestID, signal, sessionID, type = 'text', video, product) {
     // After a crash or a restart, re-check the catalog before any dispatch.
     if (!this.available || this.listing) await this.catalog(signal);
     signal.throwIfAborted();
-    if (this.retired || !this.available?.has(body.model)) throw failure();
+    if (this.retired) throw failure();
+    if (product && (!this.available?.get(body.model) || this.provider.plugin.mode !== 'chat' ||
+        !isVerified(this.provider, body.model))) {
+      throw failure('product_entitlement_unavailable');
+    }
+    const now = Date.now();
+    if (!this.available?.has(body.model) || now < this.priceCheckedAt || now >= this.priceExpiresAt) throw failure();
     const id = ++this.seq;
     const child = this.child;
     this.streams.add(id);
@@ -130,7 +146,11 @@ export class PluginHost {
     };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const meta = await this.call('request', { body, requestID, sessionID, type, video }, signal, id);
+      // Never pass the product key, account label or review evidence to a plugin.
+      const deadlines = [this.provider.quota?.expiresAt, product?.quota?.expiresAt,
+        product && this.provider.entitlements[body.model].expiresAt].filter(Boolean).map(value => Date.parse(value));
+      const deadline = Math.min(this.priceExpiresAt, ...deadlines);
+      const meta = await this.call('request', { body, requestID, sessionID, type, video, product: !!product, deadline }, signal, id);
       const headers = new Headers();
       if (meta.type) headers.set('content-type', meta.type);
       if (meta.retry) headers.set('retry-after', meta.retry);
@@ -166,15 +186,14 @@ export class PluginHost {
   close() { this.closed = true; this.stop(); }
 }
 
-// Dynamically discovered models need a positive free declaration. A host
-// allowance may opt in specific metered models, never a whole paid catalog.
+// A quota limits usage. It cannot turn a metered or unpriced model into a free one.
 export function pluginModel(provider, item) {
   const media = item.media === true && provider.plugin.mode === 'chat';
   if (item.chat !== true && !media) return;
-  const selected = provider.models.find((m) => m.id === item.id);
-  if (provider.models.length && !selected) return;
-  const free = (selected?.free ?? provider.free) &&
-    ((item.free && !item.priced) || (selected && provider.plugin.useAllowance === true));
+  const selected = provider.models?.find((m) => m.id === item.id);
+  if (provider.models?.length && !selected) return;
+  const free = (selected?.free ?? provider.free) === true && item.free === true && item.priced === false;
   return { id: item.id, free, chat: item.chat === true, media,
+    ...(provider.entitlements && { productEligible: free && item.productEligible === true && selected?.productEligible !== false }),
     capabilities: { ...item.capabilities, ...provider.capabilities, ...selected?.capabilities } };
 }

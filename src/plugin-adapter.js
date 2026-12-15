@@ -7,21 +7,22 @@ import { pathToFileURL } from 'node:url';
 import { modelDetail } from './model-details.js';
 import { classifyModel, isChatModel, isMediaModel } from './modalities.js';
 import { operations } from './media.js';
+import { noConflictingCharges } from './entitlements.js';
+import { pricing } from './pricing.js';
 
 const valid = (id) => typeof id === 'string' && id.length > 0 && id.length <= 512 && id === id.trim() && !/[\x00-\x1f\x7f]/.test(id);
 const clean = (s) => typeof s === 'string' ? s.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300) : '';
 const chatSDKs = new Set(['@ai-sdk/openai-compatible', '@ai-sdk/groq', '@ai-sdk/deepseek', '@ai-sdk/xai', 'groq', 'deepseek', 'xai']);
 const keyless = m => m?.type === 'api' && m.keyless === true;
 
-function zeroCost(value) {
-  if (value && typeof value === 'object') return Object.values(value).every(zeroCost);
-  return value === 0 || (typeof value === 'string' && /^x?0(?:\.0+)?$/i.test(value));
-}
+const markedFree = (model, flag) => Object.hasOwn(model, flag) && model[flag] === true;
+const hasCharges = model => ('priced' in model && model.priced !== false) || !noConflictingCharges(model);
+const upstreamId = (model, key) => model.api?.id ?? model.id ?? key;
 
-function modelInfo(key, value, provider) {
-  const m = value ?? {};
+function modelInfo(key, m, provider, flag) {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return;
   const npm = m.api?.npm ?? m.provider?.npm ?? provider.npm ?? '@ai-sdk/openai-compatible';
-  if (!valid(key) || !valid(m.api?.id ?? m.id ?? key) || m.disabled || m.status === 'deprecated') return;
+  if (!valid(key) || !valid(upstreamId(m, key)) || m.disabled || m.status === 'deprecated') return;
   const inputs = m.capabilities?.input;
   const capabilities = {};
   const caps = { tools: m.capabilities?.toolcall ?? m.tool_call,
@@ -32,9 +33,10 @@ function modelInfo(key, value, provider) {
   const types = classifyModel(m, hints);
   const chat = hints.chat && isChatModel(m, types, hints);
   const media = npm === '@ai-sdk/openai-compatible' && isMediaModel(types);
-  const priced = [m.rate, m.cost, m.pricing, m.price].some(n => n != null && !zeroCost(n));
+  const free = markedFree(m, flag);
+  const priced = hasCharges(m);
   return { id: key, detail: modelDetail(m, key), capabilities, ...types, chat, media,
-    free: m.free === true, priced: priced || m.free === false || m.isFree === false };
+    productEligible: free && !priced, free, priced };
 }
 
 function save(file, data) {
@@ -47,6 +49,8 @@ function save(file, data) {
 
 export async function openAdapter(options) {
   const { entry, provider: id, package: pkg, directory, apiKey, anonymous, inspect } = options;
+  const { pricePolicy = { ...pricing.profiles[pricing.defaults.opencode], maxAgeMs: pricing.maxAgeMs } } = options;
+  const settings = { ...options.settings, free_only: true };
   const authFile = join(directory, 'auth.json');
   const config = { provider: Object.create(null) };
   let auth, loader, refreshing, revision, lock = Promise.resolve();
@@ -104,7 +108,7 @@ export async function openAdapter(options) {
   };
   const input = { client, worktree: directory, directory, project: { id: 'token-free-model', worktree: directory },
     serverUrl: new URL('http://localhost'), $: globalThis.Bun?.$,
-    magpie: { option: (...args) => options.settings?.[args.at(-1)], options: () => ({ ...options.settings }), load() {}, tag() {} } };
+    magpie: { option: (...args) => settings[args.at(-1)], options: () => ({ ...settings }), load() {}, tag() {} } };
   const module = await import(pathToFileURL(entry).href);
   const plugins = new Map();
   const seen = new Set();
@@ -132,7 +136,7 @@ export async function openAdapter(options) {
   if (!plugins.has(id)) throw new Error('unknown provider');
   const { hooks } = plugins.get(id);
   const provider = { id, models: {}, ...config.provider?.[id] };
-  let models = new Map();
+  let snapshot;
   let login;
   function completeLogin(result) {
     if (result?.type !== 'success') throw new Error('login rejected');
@@ -179,7 +183,16 @@ export async function openAdapter(options) {
       login = null;
       return completeLogin(result);
     },
-    async catalog() {
+    async catalog(data) {
+      // Invalidate before touching auth or the plugin. Only the newest
+      // successful load can publish a complete snapshot.
+      const current = snapshot = {};
+      const { source, flag, maxAgeMs } = pricePolicy ?? {};
+      const checkedAt = data?.checkedAt ?? Date.now();
+      const expiresAt = checkedAt + maxAgeMs;
+      if (source !== 'plugin' || !['free', 'isFree', 'is_free'].includes(flag) ||
+          !Number.isSafeInteger(maxAgeMs) || maxAgeMs <= 0 || !Number.isSafeInteger(expiresAt) ||
+          !Number.isSafeInteger(checkedAt) || checkedAt > Date.now()) throw new Error('invalid price policy');
       await prepare();
       const rows = hooks.provider?.models ? await hooks.provider.models(provider, { auth }) : provider.models;
       if (!rows || typeof rows !== 'object' || Array.isArray(rows) || rows[Symbol.for('magpie.fellBack')]) {
@@ -188,12 +201,17 @@ export async function openAdapter(options) {
       const next = new Map();
       const result = [];
       for (const [key, row] of Object.entries(rows)) {
-        const info = modelInfo(key, row, provider);
+        const info = modelInfo(key, row, provider, flag);
         if (!info) continue;
-        if (info.chat || info.media) next.set(key, { model: row ?? {}, info });
+        if ((info.chat || info.media) && info.free && !info.priced) {
+          next.set(key, { model: row, info, target: upstreamId(row, key) });
+        }
         result.push(info);
       }
-      models = next;
+      assertCurrent();
+      const now = Date.now();
+      if (snapshot !== current || now < checkedAt || now >= expiresAt) throw new Error('stale catalog');
+      Object.assign(current, { models: next, flag, checkedAt, expiresAt });
       return result;
     },
     async usage() {
@@ -206,12 +224,28 @@ export async function openAdapter(options) {
         ...Object.fromEntries(['used', 'limit', 'balance', 'resetsAt'].filter((key) => Number.isFinite(w[key])).map((key) => [key, w[key]])),
       }));
     },
-    async request({ body, requestID, sessionID, type = 'text', video }, signal) {
-      await prepare();
-      const { model, info } = models.get(body.model) ?? {};
+    async request({ body, requestID, sessionID, type = 'text', video, product, deadline = Infinity }, signal) {
+      const current = snapshot;
+      const { model, info, target } = current?.models?.get(body.model) ?? {};
       if (!model || !(type === 'text' ? info.chat : info.media && operations.has(type) && info.outputs.includes(type))) {
         throw new Error('unavailable model');
       }
+      function checkPrice(hookModel) {
+        signal?.throwIfAborted();
+        assertCurrent();
+        const now = Date.now();
+        if (snapshot !== current || !current.models.has(body.model) || now < current.checkedAt ||
+            now >= current.expiresAt || !(now < deadline) || (product && !info.productEligible)) {
+          throw new Error('unverified price');
+        }
+        if (!markedFree(model, current.flag) || hasCharges(model) || upstreamId(model, body.model) !== target ||
+            (hookModel && (!markedFree(hookModel, current.flag) || hasCharges(hookModel)))) {
+          current.models.delete(body.model);
+          throw new Error('price changed');
+        }
+      }
+      await prepare();
+      checkPrice();
       const base = loader.baseURL || model.api?.url || model.provider?.api || provider.api || provider.options?.baseURL;
       const url = new URL(base);
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('invalid endpoint');
@@ -230,8 +264,10 @@ export async function openAdapter(options) {
       headers.set('accept', body.stream ? 'text/event-stream' : video?.content ? 'video/*, application/octet-stream'
         : type === 'audio' ? 'audio/*, application/octet-stream, application/json' : 'application/json');
       const output = { headers: Object.fromEntries(headers) };
-      await hooks['chat.headers']?.({ sessionID: sessionID || requestID, provider, model: { ...model, providerID: id, id: body.model } }, output);
-      const payload = video ? undefined : JSON.stringify({ ...body, model: model.api?.id ?? model.id ?? body.model });
+      const hookModel = { ...model, providerID: id, id: body.model };
+      await hooks['chat.headers']?.({ sessionID: sessionID || requestID, provider, model: hookModel }, output);
+      const payload = video ? undefined : JSON.stringify({ ...body, model: target });
+      checkPrice(hookModel);
       return (loader.fetch ?? fetch)(url.href, { method: video ? 'GET' : 'POST', headers: output.headers, body: payload, signal, redirect: 'error' });
     },
   };

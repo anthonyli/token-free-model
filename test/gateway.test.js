@@ -14,12 +14,13 @@ async function make(t, config, options) {
 test('SDK 可嵌入，密钥仅发往配置的上游，公开模型名保持 auto', async (t) => {
   const url = await upstream(t, async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer agnes-upstream-secret');
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ group: 'default', data: [{ id: 'm', free: true }] }));
     const body = await bodyOf(req);
     assert.equal(body.model, 'm');
     reply(res, '<h1>OK</h1>');
   });
   const logs = [];
-  const gateway = await make(t, { providers: [provider('agnes', url)] }, { onEvent: (event) => logs.push(event) });
+  const gateway = await make(t, { providers: [provider('agnes', url, { discover: true })] }, { onEvent: (event) => logs.push(event) });
   const result = await gateway.chatCompletions(input());
   assert.equal(result.model, 'auto');
   assert.equal(result.choices[0].message.content, '<h1>OK</h1>');
@@ -106,13 +107,13 @@ test('能力显式不支持时跳过候选，但不删除工具或结构化输�
   assert.equal(skipped, 0);
 });
 
-test('目录自动发现并保留最后一次成功目录，不把未知来源当免费', async (t) => {
+test('回环代理目录同步失败时仅保留诊断信息，停用旧型号', async (t) => {
   let healthy = true;
   const url = await upstream(t, (req, res) => {
     assert.equal(req.method, 'GET');
     if (!healthy) { res.writeHead(500); res.end(); return; }
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ data: [{ id: 'one' }, { id: 'two' }, { id: 'one' }] }));
+    res.end(JSON.stringify({ data: [{ id: 'one', free: true }, { id: 'two', free: true }, { id: 'one', free: true }] }));
   });
   const gateway = await make(t, { providers: [{ id: 'a', baseURL: url, free: true }] });
   const ids = ['auto', 'group/chat', 'a/one', 'a/two'];
@@ -120,7 +121,8 @@ test('目录自动发现并保留最后一次成功目录，不把未知来源�
   healthy = false;
   const result = await gateway.refreshModels();
   assert.equal(result[0].ok, false);
-  assert.deepEqual(gateway.models().data.map((m) => m.id), ids);
+  assert.deepEqual(gateway.models().data.map((m) => m.id), ['auto']);
+  assert.match(gateway.sources()[0].priceStatus.reason, /500/);
   assert.deepEqual(gateway.sources()[0].discoveredModels, ['one', 'two']);
 });
 
@@ -334,7 +336,7 @@ test('并发已满时自动转到其他服务商，不无限排队', async (t) =
 
 test('配置模型白名单阻止目录中的图片视频模型进入 auto', async (t) => {
   const url = await upstream(t, (req, res) => {
-    if (req.method === 'GET') res.end(JSON.stringify({ data: [{ id: 'chat' }, { id: 'video' }] }));
+    if (req.method === 'GET') res.end(JSON.stringify({ data: [{ id: 'chat', free: true }, { id: 'video', free: true }] }));
     else reply(res);
   });
   const gateway = await make(t, { providers: [provider('a', url, { models: ['chat'], discover: true })] });

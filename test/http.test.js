@@ -12,8 +12,13 @@ const headers = { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/j
 const chat = { model: 'auto', messages: [{ role: 'user', content: 'hello' }] };
 
 async function fixture(t, handler, options = {}) {
-  const baseURL = await upstream(t, handler ?? (async (req, res) => { await bodyOf(req); reply(res, '<h1>OK</h1>'); }));
-  const gateway = await createGateway({ providers: [provider('agnes', baseURL)], requestTimeoutMs: 3000 });
+  const baseURL = await upstream(t, async (req, res) => {
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ group: 'default', data: [{ id: 'm', free: true }] }));
+    if (handler) return handler(req, res);
+    await bodyOf(req);
+    reply(res, '<h1>OK</h1>');
+  });
+  const gateway = await createGateway({ providers: [provider('agnes', baseURL, { discover: true })], requestTimeoutMs: 3000 });
   const server = createGatewayServer(gateway, { apiKey: KEY, ...options });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { server.closeAllConnections(); await server.shutdown({ timeoutMs: 100 }); });

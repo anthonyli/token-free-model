@@ -1,30 +1,9 @@
 import { discoverLocalModels } from './local.js';
 import { classifyModel, isChatModel, isMediaModel } from './modalities.js';
 import { modelDetail } from './model-details.js';
-
-// Unknown or malformed prices are not evidence of a zero-cost route.
-function zeroPrice(pricing) {
-  const zero = (value) => value === 0 || (typeof value === 'string' && /^0(?:\.0+)?$/.test(value));
-  return zero(pricing?.prompt) && zero(pricing?.completion) && Object.values(pricing).every(zero);
-}
-
-function usable(row, provider, listed) {
-  // An explicitly capped trial can be granted even with a paid list price.
-  if (provider.kind === 'allowance') return listed;
-  if (!freeFlags(row)) return false;
-  if (provider.kind === 'openrouter') {
-    return (row.id.endsWith(':free') || row.id === 'openrouter/free') && zeroPrice(row.pricing);
-  }
-  if (provider.kind === 'kilo') {
-    return row.isFree === true && (row.id.endsWith(':free') || row.id === 'kilo-auto/free') && zeroPrice(row.pricing);
-  }
-  if ('pricing' in row) return zeroPrice(row.pricing);
-  return listed || provider.loopback;
-}
-
-function freeFlags(row) {
-  return (!('free' in row) || row.free === true) && (!('isFree' in row) || row.isFree === true);
-}
+import { noConflictingCharges } from './entitlements.js';
+import { isMimo } from './mimo.js';
+import { candidateID, pricePolicy, priceProblem, zeroPrice } from './pricing.js';
 
 function modelCapabilities(row, types) {
   const caps = {};
@@ -36,38 +15,68 @@ function modelCapabilities(row, types) {
   return caps;
 }
 
-export async function discoverModels(provider, getJSON) {
+export async function discoverModels(provider, getJSON, problems = new Map(), page) {
   const allowed = new Map(provider.models.map((model) => [model.id, model]));
   const available = new Map();
   const media = new Map();
   let modelTypes, modelDetails;
   if (provider.local) {
-    const local = await discoverLocalModels(provider, getJSON,
-      (row) => freeFlags(row) && (!('pricing' in row) || zeroPrice(row.pricing)));
+    const local = await discoverLocalModels(provider, getJSON, row =>
+      noConflictingCharges(row) && (!('pricing' in row) || zeroPrice(row.pricing)));
     modelTypes = local.modelTypes;
     modelDetails = local.modelDetails;
     for (const model of local.models) available.set(model.id, model);
     for (const model of local.mediaModels) media.set(model.id, model);
   } else {
-    const body = await getJSON(`${provider.baseURL}/models`);
-    if (!Array.isArray(body?.data)) throw new Error('响应中缺少 data 模型列表');
+    const policy = provider.pricePolicy ?? pricePolicy(provider);
+    if (!['catalog', 'page'].includes(policy?.source)) throw new Error('没有可核验的官方价格接口');
+    // A public price page can only narrow the built-in list. Never use
+    // scraped content to create a model, change its types or set an API URL.
+    const body = policy.source === 'page'
+      ? { data: provider.models.map(({ id, inputs, outputs }) => ({ id, inputs, outputs })) }
+      : await getJSON(`${provider.baseURL}/${policy.path}`);
+    if (!Array.isArray(body?.data) || body.error || body.success === false || !noConflictingCharges(body)) throw new Error('响应中缺少 data 模型列表');
     const catalog = new Map();
+    const curated = provider.kind === 'agnes' || provider.kind === 'curated';
     for (const row of body.data) {
       const id = row?.id;
       if (typeof id !== 'string' || !id.trim() || id !== id.trim() || id.length > 512 || /[\r\n]/.test(id)) continue;
+      if (curated && !allowed.has(id)) continue;
       const hints = { configured: allowed.get(id) };
+      // The generic "tts" ID heuristic misses the audio sample required by
+      // VoiceClone. Prefer declared inputs or the reviewed MiMo definition.
+      if (isMimo(provider)) hints.id = '';
       const types = classifyModel(row, hints);
       const chat = isChatModel(row, types, hints);
       const previous = catalog.get(id);
       if (!previous || !chat) catalog.set(id, { row, types });
       // A duplicate with conflicting pricing must not re-enable a paid model.
-      const eligible = usable(row, provider, allowed.has(id));
+      // A sparse directory may omit prices and modalities. A positive charge
+      // or a conflicting output must never expand a curated trial list.
+      const mismatch = curated && (types.outputs.length !== hints.configured.outputs.length ||
+        types.outputs.some(type => !hints.configured.outputs.includes(type)));
+      const issue = priceProblem(policy, row, body, page, provider.freeKeyConfirmed) ||
+        (mismatch && '官方返回的输出类型与已核验的型号不符。');
+      if (issue && (candidateID(policy, id) || allowed.has(id))) {
+        problems.set(id, { id, outputs: types.outputs, reason: issue,
+          candidate: row.free === true || row.isFree === true || row.is_free === true });
+      }
+      const eligible = !issue;
       const model = { id, capabilities: modelCapabilities(row, types) };
       if (!chat || !eligible) available.set(id, null);
       else if (!available.has(id)) available.set(id, model);
       if (!eligible || !isMediaModel(types) ||
           (previous && previous.types.outputs.join() !== types.outputs.join())) media.set(id, null);
       else if (!media.has(id)) media.set(id, model);
+    }
+    // Exclude paid and conflicting rows from the curated metadata too.
+    if (curated) {
+      for (const id of catalog.keys()) {
+        if (!available.get(id) && !media.get(id)) {
+          catalog.delete(id);
+          available.delete(id);
+        }
+      }
     }
     modelTypes = Array.from(catalog, ([id, { types }]) => ({ id, ...types }));
     modelDetails = Array.from(catalog, ([id, { row }]) => modelDetail(row, id));
@@ -82,6 +91,8 @@ export async function discoverModels(provider, getJSON) {
       models.push({
         id,
         free: configured?.free ?? provider.free,
+        ...(configured?.expiresAt && { expiresAt: configured.expiresAt }),
+        ...(provider.entitlements && { productEligible: configured?.productEligible !== false }),
         capabilities: { ...model.capabilities, ...provider.capabilities, ...configured?.capabilities },
       });
     }

@@ -23,7 +23,7 @@ async function catalog(t, kind, data, options = {}) {
   return {
     gateway,
     attempts,
-    ids: () => gateway.models().data.filter((m) => m.owned_by === kind).map((m) => m.id),
+    ids: () => gateway.models().data.filter((m) => m.owned_by === provider.id).map((m) => m.id),
     refresh(body) { document = body; return gateway.refreshModels(); },
   };
 }
@@ -63,6 +63,34 @@ test('同一目录中的重复 ID 去重，价格冲突时无论顺序都禁止�
     row('ok:free'), row('ok:free'), row('a:free'), row('a:free', paid), row('b:free', paid), row('b:free'),
   ]);
   assert.deepEqual(ids(), ['openrouter/ok:free']);
+});
+
+test('OpenRouter、Kilo 的零价格不能覆盖额外计费字段', async t => {
+  for (const kind of ['openrouter', 'kilo']) {
+    const model = (id, fields = {}) => ({ ...row(id + ':free'), isFree: true, ...fields });
+    const { ids } = await catalog(t, kind, [
+      model('ok'), model('a', { cost: { output: 1 } }), model('b', { rate: 'x1' }),
+      model('c', { price: 0.01 }), model('d', { price: 1 }), model('d'),
+    ]);
+    assert.deepEqual(ids(), [kind + '/ok:free']);
+  }
+});
+
+test('显式试用来源严格核对型号、输出类型、收费冲突，拒绝空名单和无类型静态配置', async t => {
+  const chat = 'THUDM/GLM-Z1-9B-0414', pic = 'Kwai-Kolors/Kolors';
+  const options = { id: 'siliconflow-free', baseURL: 'https://api.siliconflow.cn/v1', apiKey: 'test-only',
+    free: true, models: [{ id: chat, outputs: ['text'] }, { id: pic, outputs: ['image'] }] };
+  const { ids, refresh, gateway } = await catalog(t, 'curated',
+    [row(chat), row(pic), row('other')], options);
+  assert.deepEqual(ids(), ['siliconflow-free/' + chat]);
+  assert.deepEqual(gateway.sources()[0].mediaModels, [pic]);
+  await refresh({ data: [{ id: chat, outputs: ['image'] }, { id: pic, rate: 1 }, row('other')] });
+  assert.deepEqual(ids(), []);
+  assert.deepEqual(gateway.sources()[0].mediaModels, []);
+  for (const change of [{ free: false }, { models: [] }, { models: [chat] }, { discover: false },
+    { models: [{ id: chat, outputs: ['text'], price: 0.1 }] }]) {
+    await assert.rejects(catalog(t, 'curated', [], { ...options, ...change }), { code: 'invalid_config' });
+  }
 });
 
 test('远端 OpenAI 兼容来源声明 free 后，自动发现仍只放行明确零价模型', async (t) => {
@@ -139,13 +167,13 @@ test('完整目录包含收费及非对话模型的分类，聊天池仍受价�
 });
 
 test('白名单和账号额度不能把非对话模型加入聊天池，重复 ID 的矛盾声明也不能放行', async () => {
-  const provider = { kind: 'allowance', models: [{ id: 'a' }, { id: 'b' }, { id: 'c' }], free: true };
+  const provider = { kind: 'allowance', models: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'metered' }], free: true };
   const data = [
-    row('a', paid), { ...row('a', paid), output_modalities: ['video'] },
-    { ...row('b', paid), task: 'image-generation' }, row('b', paid),
-    { ...row('c', paid), task: 'chat' }, { ...row('unlisted', paid), task: 'chat' },
+    row('a'), { ...row('a'), output_modalities: ['video'] },
+    { ...row('b'), task: 'image-generation' }, row('b'),
+    { ...row('c'), task: 'chat' }, row('metered', paid), { ...row('unlisted', paid), task: 'chat' },
   ];
   const { models, modelTypes } = await discoverModels(provider, async () => ({ data }));
-  assert.deepEqual(modelTypes.map((m) => m.outputs), [['video'], ['image'], ['text'], ['text']]);
+  assert.deepEqual(modelTypes.map((m) => m.outputs), [['video'], ['image'], ['text'], ['unknown'], ['text']]);
   assert.deepEqual(models.map((m) => m.id), ['c']);
 });

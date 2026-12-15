@@ -8,6 +8,7 @@ const chat = { model: 'auto', messages: [{ role: 'user', content: 'hello' }] };
 async function fixture(t, configs, handle = (model, res) => reply(res, model)) {
   const calls = [];
   const url = await upstream(t, async (req, res) => {
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ data: configs.map(({ id }) => ({ id, free: true })) }));
     const { model } = await bodyOf(req);
     calls.push(model);
     await handle(model, res);
