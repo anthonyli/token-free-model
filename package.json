@@ -1,6 +1,6 @@
 {
   "name": "token-free-model",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "git+https://github.com/anthonyli/token-free-model.git" },
   "homepage": "https://github.com/anthonyli/token-free-model#readme",
@@ -29,6 +29,7 @@
     "check": "node --check bin/server.js && node -e \"import('./src/index.js')\""
   },
   "files": [
+    "assets/brand/icon.png", "docs/api.md", "docs/configuration.md", "docs/desktop.md",
     "src/*.js", "config/providers.json", "config/pricing.json", "config/offers.json", "config/official-pages.json", "config/agnes-prices.json", "bin/server.js", "examples/node-app.js", "examples/pageon.js", "examples/pageon-next.js", "examples/smoke.js",
     "examples/supabase-budget.js", "examples/supabase-budget.sql", "examples/products.config.json",
     "examples/agnes.config.json", "examples/mixed.config.json", "examples/workbuddy.config.json",

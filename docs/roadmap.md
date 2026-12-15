@@ -16,9 +16,9 @@
 | [多轮会话](../src/affinity.js) | 优先沿用上次成功的来源。HTTP 按产品 Key 隔离，SDK 按产品和调用者隔离。调用方保管历史。 | **P1** 展示每次切换原因。**P2** 跨实例保留会话偏好和任务状态。 |
 | [分组与产品权限](server-plan.md#分组和产品-key) | 内置分组动态更新，自定义组支持组外接手。组授权限制入口，模型名单限制每次实际去向。 | **P2** 支持不中断在途请求的产品配置和 Key 轮换。 |
 | [预算与统计](server-plan.md#预算与用量) | 分产品预算、并发和失败分类，跨产品共享上游次数。单机 SQLite 持久化，SDK 可通过现有数据库共享预算。 | **P1** 分清平台余额和次数估算，提供切换统计。**P2** 跨实例汇总明细、上游并发与冷却。 |
-| [桌面与 CLI](../README.md#统一配置) | macOS 管理渠道、模型、分组、插件和更新。支持 CC Switch 导入跟随选择、Magpie 本机分组同步。多个入口共享工作目录。 | **P1** 统一展示只读候选、可调用模型、不可用原因和权益。 |
+| [桌面与 CLI](configuration.md#统一配置) | macOS 管理渠道、模型、分组、插件和更新。支持 CC Switch 导入跟随选择、Magpie 本机分组同步。多个入口共享工作目录。 | **P1** 统一展示只读候选、可调用模型、不可用原因和权益。 |
 | [应用接入](server-plan.md) | 进程内 Node SDK、独立 Server、Docker Compose。支持多 Key、健康检查、产品用量、请求事件和优雅退出。 | **P0 验收** PageOn 真实路由、编辑保存和失败恢复。 |
-| [接口覆盖](../README.md#路由分组) | Chat Completions、Responses、Messages 和聊天流式输出。另有生图、视频、语音合成、向量和重排的 JSON 接口。 | **P1** 验证常用来源。**P2** 原生协议差异、媒体上传和非聊天流式输出。 |
+| [接口覆盖](api.md#路由分组) | Chat Completions、Responses、Messages 和聊天流式输出。另有生图、视频、语音合成、向量和重排的 JSON 接口。 | **P1** 验证常用来源。**P2** 原生协议差异、媒体上传和非聊天流式输出。 |
 | [Magpie 插件](plugins.md) | 多类型搜索、安装与卸载。TF 能独立运行部分 OpenCode 供应商插件，也能供 Magpie 调用。 | **P1** 逐个验证真实授权、刷新、额度和切换。**P2** 扩展其他类型运行支持。 |
 
 ## P0 先管住费用和请求去向
@@ -57,4 +57,29 @@
 | 预算、并发、统计与共享存储异常 | [SQLite 计量](../test/product-usage.test.js) · [多实例](../test/shared-budget.test.js) · [数据库适配器与 SQL](../test/supabase-budget.test.js) |
 | PageOn 接入 | [进程内 SDK 与实际转换](../test/pageon-embedded.test.js) · [独立 HTTP 模式](../test/pageon.test.js) |
 
-复查命令见 [README](../README.md#验证和构建) 和 [Next.js 本地复查](pageon-next.md#本地复查)。
+复查命令见 [验证和构建](#验证和构建) 和 [Next.js 本地复查](pageon-next.md#本地复查)。
+
+## 从源码运行
+
+```sh
+git clone https://github.com/anthonyli/token-free-model.git
+cd token-free-model
+npm start
+```
+
+要让命令行使用本地源码，可在项目根目录执行 `npm link`。在同一个工作目录运行时，各入口共用 [`.tfm/` 配置](configuration.md#统一配置)。
+
+## 验证和构建
+
+```sh
+npm run check
+npm test
+npm run test:bun
+# 桌面界面模拟测试，需安装 Playwright 和 Chromium
+node desktop/test-ui.mjs
+# macOS，Go 1.27.3+，MyGo 版本见 desktop/go.mod
+(cd desktop && go test ./... && go vet ./...)
+npm run desktop:build
+```
+
+测试使用模拟上游。[PageOn 转换与 SQL 测试](pageon-next.md#本地复查)可按需启用。`npm run smoke` 会向真实 Agnes 账号发起推理请求，请确认额度后使用。

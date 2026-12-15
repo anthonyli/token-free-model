@@ -87,7 +87,7 @@ HTTP 服务使用同一份配置，将 `server.products` 的名称作为环境�
 
 ## 安装 CLI 或从源码启动
 
-需要 Node.js 22.15+。使用 npm 上的版本时，执行 `npm install -g token-free-model`。要安装本地构建，可先在仓库执行 `npm pack`，复制生成的包，在目标主机执行 `npm install -g ./token-free-model-0.0.1.tgz`。也可以在源码根目录用 `node bin/server.js` 代替下文的 `tfm`。
+需要 Node.js 22.15+。使用 npm 上的版本时，执行 `npm install -g token-free-model`。要安装本地构建，可先在仓库执行 `npm pack`，复制生成的包，在目标主机执行 `npm install -g ./token-free-model-0.0.2.tgz`。也可以在源码根目录用 `node bin/server.js` 代替下文的 `tfm`。
 
 在一个固定的服务目录执行下列命令。
 
@@ -101,7 +101,7 @@ tfm start
 - `init` 首次创建权限为 0600 的 `.tfm/.env`，生成随机 `GATEWAY_API_KEY`，关闭本机免密。若文件已存在会保持原样。已有服务器配置请确认 `GATEWAY_LOCAL_NO_KEY=0` 并提供有效密钥。
 - `models` 查看可用模型、预算及 `priceStatus` 中的核验时间和停用原因，`catalog` 查询候选目录，`plugin` 管理插件。目录只有 `auto` 等别名时，还没有可以推理的具体模型。
 - `start` 前台常驻。另开终端在相同目录执行 `tfm status`，只检查本机 `/healthz`，不传密钥、不消耗推理额度。正式部署由进程管理器守护。停止时发送 SIGTERM，等待在途请求结束。
-- 同目录中的桌面端和服务共用[统一配置](../README.md#统一配置)。进程环境优先于 `.tfm/.env`，缺少该文件时兼容根目录 `.env`。完整配置按 `--config`、`GATEWAY_CONFIG`、`.tfm/config.json` 的顺序选取。JSON 配置会替换整套来源和路由预设，凭据通过环境变量引用。保留服务目录中的 `.tfm/` 存放预算和插件授权，重启会清空短期会话路由。
+- 同目录中的桌面端和服务共用[统一配置](configuration.md#统一配置)。进程环境优先于 `.tfm/.env`，缺少该文件时兼容根目录 `.env`。完整配置按 `--config`、`GATEWAY_CONFIG`、`.tfm/config.json` 的顺序选取。JSON 配置会替换整套来源和路由预设，凭据通过环境变量引用。保留服务目录中的 `.tfm/` 存放预算和插件授权，重启会清空短期会话路由。
 - 同机产品后端使用 `http://127.0.0.1:3426/v1`，跨机使用受保护的内网地址或有访问限制的 HTTPS 入口。请求头传 `Authorization: Bearer <网关密钥>`。模型填 `auto`，同一对话附带稳定的 `X-TFM-Session-Id`。详见[路由配置](routing-plan.md)。
 
 ## 程序化启动
