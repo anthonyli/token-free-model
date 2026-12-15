@@ -62,6 +62,119 @@ async function fixture(t, models = ['m']) {
   return { cwd, file, local, start, sent, read: async () => JSON.parse(await readFile(file, 'utf8')) };
 }
 
+async function desktopSave({ next }, command, data, expected = 'saved') {
+  let frame = await next(command + ':123:' + JSON.stringify(data)), snapshot;
+  // Previous HTTP requests also publish ready frames. Check the last one before the ack.
+  while (frame.status === 'ready') {
+    snapshot = frame;
+    frame = await next();
+  }
+  assert.equal(frame.requestID, '123');
+  assert.equal(frame.status, command + '-' + expected);
+  if (expected === 'saved') assert.ok(snapshot);
+  return snapshot;
+}
+
+async function follow({ initial }, app, headers, reject = false) {
+  const model = 'tf-ccswitch-' + app;
+  const path = ['claude', 'claude-desktop'].includes(app) ? '/messages'
+    : ['codex', 'grokbuild'].includes(app) ? '/responses' : '/chat/completions';
+  const body = path === '/responses' ? { model, input: 'hi' } : { model, messages: [{ role: 'user', content: 'hi' }], max_tokens: 16 };
+  const res = await fetch(initial.baseURL + path, {
+    method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...headers },
+  });
+  const result = await res.json();
+  if (reject) return assert.ok(res.status >= 400 && res.status < 500, String(res.status));
+  assert.equal(res.status, 200);
+  assert.equal(result.model, model);
+}
+
+const codexHeader = { Authorization: 'Bearer tf-cc' }, claudeHeader = { 'x-api-key': 'tf-cc' };
+
+test('CC Switch 4.0.55 应用顺序和名称与上游一致，新增跟随卡独立保存并在重启后恢复', async t => {
+  // appSpecs.ts order and AppGlyph.tsx labels, limited to supported protocols.
+  const expected = [
+    ['claude', 'Claude Code'], ['claude-desktop', 'Claude Desktop'], ['codex', 'Codex'],
+    ['grokbuild', 'Grok Build'], ['opencode', 'OpenCode'], ['openclaw', 'OpenClaw'],
+    ['hermes', 'Hermes'], ['pi', 'Pi'], ['mcode', 'MiniMax Code'], ['kimi', 'Kimi Code'],
+    ['dsh', 'DeepSeek Harness'], ['agy', 'Antigravity'], ['omp', 'Oh My Pi'],
+    ['copilot', 'Copilot CLI'], ['workbuddy', 'WorkBuddy'], ['zcode', 'ZCode'],
+  ];
+  const added = expected.map(([id]) => id).filter(id => !['claude', 'claude-desktop', 'codex', 'opencode'].includes(id));
+  const models = added.map(id => 'model-' + id);
+  const { start, sent } = await fixture(t, models);
+  const server = await start();
+  assert.deepEqual(server.initial.ccSwitchApps.map(({ id, name }) => [id, name]), expected);
+  const routes = Object.fromEntries(added.map((id, i) => [id, 'local/' + models[i]]));
+  for (const app of added) {
+    await desktopSave(server, 'ccswitch', { app, model: routes[app] });
+    await follow(server, app, codexHeader);
+  }
+  for (const app of ['gemini', 'codebuddy', 'qoder']) {
+    await desktopSave(server, 'ccswitch', { app, model: routes.pi }, 'error');
+  }
+  const restarted = await start();
+  assert.deepEqual(restarted.initial.ccSwitchRoutes, routes);
+  for (const app of added) await follow(restarted, app, codexHeader);
+  assert.deepEqual(sent, [...models, ...models]);
+});
+
+test('CC Switch 按应用跟随分组或模型，切换即时生效，重启和分组改名后仍跟随，删除后停止', async t => {
+  const { cwd, start, sent } = await fixture(t, ['m', 'n']);
+  const file = join(cwd, '.tfm', 'cc-switch.local.json');
+  const app = await start();
+  await desktopSave(app, 'groups', { 写作: ['local/n'], other: ['local/m'] });
+  const route = { app: 'codex', model: 'group/写作' };
+  assert.deepEqual((await desktopSave(app, 'ccswitch', route)).ccSwitchRoutes, { codex: route.model });
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
+  await follow(app, 'codex', codexHeader);
+  await follow(app, 'claude', claudeHeader, true);
+  await desktopSave(app, 'ccswitch', { app: 'claude', model: 'local/n' });
+  await desktopSave(app, 'ccswitch', { app: 'codex', model: 'local/m' });
+  await follow(app, 'codex', codexHeader);
+  await follow(app, 'claude', claudeHeader);
+  assert.deepEqual(sent, ['n', 'm', 'n']);
+  await desktopSave(app, 'ccswitch', route);
+  const renamed = await desktopSave(app, 'groups', { 创作: ['local/n'], other: ['local/m'] });
+  assert.deepEqual(renamed.ccSwitchRoutes, { codex: 'group/创作', claude: 'local/n' });
+  const restarted = await start();
+  assert.deepEqual(restarted.initial.ccSwitchRoutes, renamed.ccSwitchRoutes);
+  const { data } = await (await fetch(restarted.initial.baseURL + '/models', { headers: codexHeader })).json();
+  assert.ok(data.some(row => row.id === 'group/创作'));
+  assert.ok(data.every(row => !row.id.startsWith('tf-ccswitch-')));
+  await follow(restarted, 'codex', codexHeader);
+  const deleted = await desktopSave(restarted, 'groups', { other: ['local/m'] });
+  assert.deepEqual(deleted.ccSwitchRoutes, { codex: null, claude: 'local/n' });
+  await follow(restarted, 'codex', codexHeader, true);
+  const restored = await start();
+  assert.deepEqual(restored.initial.ccSwitchRoutes, deleted.ccSwitchRoutes);
+  await follow(restored, 'codex', codexHeader, true);
+  await follow(restored, 'claude', claudeHeader);
+  assert.deepEqual(sent, ['n', 'm', 'n', 'n', 'n']);
+});
+
+test('CC Switch 拒绝非法选择，跟随卡必须同时满足本机免 Key 和专用标识', async t => {
+  const { cwd, start, sent } = await fixture(t);
+  const app = await start();
+  await desktopSave(app, 'ccswitch', { app: 'codex', model: 'local/m' });
+  for (const [name, model] of [['unknown', 'local/m'], ['codex', 'local/missing'], ['codex', 'group/missing'], ['codex', 'tf-ccswitch-claude']]) {
+    await desktopSave(app, 'ccswitch', { app: name, model }, 'error');
+  }
+  await follow(app, 'codex', {}, true);
+  await follow(app, 'codex', { Authorization: 'Bearer other' }, true);
+  await follow(app, 'codex', { ...codexHeader, Via: '1.1 proxy' }, true);
+  await follow(app, 'codex', codexHeader);
+  await writeFile(join(cwd, '.tfm', '.env'), 'GATEWAY_API_KEY=fixture-only\n');
+  const locked = await start();
+  assert.equal(locked.initial.localNoKey, false);
+  assert.deepEqual(locked.initial.ccSwitchRoutes, { codex: 'local/m' });
+  await desktopSave(locked, 'ccswitch', { app: 'claude', model: 'local/m' }, 'error');
+  await follow(locked, 'codex', codexHeader, true);
+  await follow(locked, 'codex', { Authorization: 'Bearer fixture-only' }, true);
+  assert.deepEqual(sent, ['m']);
+});
+
 test('桌面分组先刷新快照再确认保存，非法输入不改变内存与文件，重启恢复', async t => {
   const { start, read } = await fixture(t);
   const { next, initial } = await start();

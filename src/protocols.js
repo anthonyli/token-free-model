@@ -188,6 +188,65 @@ function responseFormat(raw) {
   throw unsupported('暂不支持这种输出格式');
 }
 
+// Codex uses (namespace, name) pairs. Reserve unqualified names first, including
+// tools kept only in conversation history, so flattening never shadows one.
+function codexRequest(source, toolNames) {
+  const { prompt_cache_key, client_metadata, ...body } = source;
+  if (prompt_cache_key !== undefined) string(prompt_cache_key, 'prompt_cache_key');
+  if (client_metadata !== undefined) {
+    for (const value of Object.values(object(client_metadata, 'client_metadata'))) string(value, 'client_metadata', true);
+  }
+  // This asks for encrypted state if available. It carries no history itself.
+  if (body.include !== undefined && !Array.isArray(body.include)) throw invalid('include 必须是数组');
+  if (body.include?.length === 1 && body.include[0] === 'reasoning.encrypted_content') delete body.include;
+  if (isObject(body.reasoning) && body.reasoning.summary === 'auto') {
+    body.reasoning = { ...body.reasoning };
+    delete body.reasoning.summary;
+  }
+
+  const tools = Array.isArray(body.tools) ? body.tools : [];
+  const input = Array.isArray(body.input) ? body.input : [];
+  const reserved = new Set(tools.map(tool => tool?.name));
+  for (const item of input) if (item?.type === 'function_call' && !item.namespace) reserved.add(item.name);
+  if (!body.tool_choice?.namespace) reserved.add(body.tool_choice?.name);
+  const aliases = new Map();
+  let suffix = 0;
+  function encode(namespace, name) {
+    if (!(toolNames instanceof Map)) throw invalid('缺少工具命名空间映射');
+    string(namespace, '工具命名空间');
+    string(name, '工具名称');
+    const key = JSON.stringify([namespace, name]);
+    if (aliases.has(key)) return aliases.get(key);
+    const base = (namespace + '__' + name).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    let alias = base;
+    while (reserved.has(alias)) alias = 'tf_' + (++suffix) + '_' + base.slice(0, 48);
+    reserved.add(alias);
+    aliases.set(key, alias);
+    toolNames.set(alias, { namespace, name });
+    return alias;
+  }
+  if (tools.length) body.tools = tools.flatMap(tool => {
+    if (tool?.type !== 'namespace') return [tool];
+    checkKeys(tool, ['type', 'name', 'description', 'tools'], 'namespace');
+    if (!Array.isArray(tool.tools) || !tool.tools.length) throw invalid('namespace 需要非空的工具数组');
+    if (tool.description !== undefined) string(tool.description, '命名空间描述', true);
+    return tool.tools.map(fn => {
+      if (fn?.type !== 'function') throw unsupported('命名空间只支持 function 工具');
+      checkKeys(fn, ['type', 'name', 'description', 'parameters', 'strict'], 'namespace function');
+      if (fn.description !== undefined) string(fn.description, '工具描述', true);
+      const description = [tool.description, fn.description].filter(Boolean).join('\n');
+      return { ...fn, name: encode(tool.name, fn.name), description };
+    });
+  });
+  if (input.length) body.input = input.map(item => item?.type === 'function_call' && item.namespace != null
+    ? { ...item, name: encode(item.namespace, item.name) } : item);
+  const choice = body.tool_choice;
+  if (choice?.type === 'function' && choice.namespace != null) {
+    body.tool_choice = { ...choice, name: encode(choice.namespace, choice.name) };
+  }
+  return body;
+}
+
 function normalizeResponses(body) {
   checkKeys(body, ['model', 'input', 'instructions', 'stream', 'tools', 'tool_choice', 'temperature', 'top_p', 'max_output_tokens', 'parallel_tool_calls', 'metadata', 'user', 'service_tier', 'text', 'reasoning', 'previous_response_id', 'background', 'store', 'include', 'truncation', 'conversation'], 'Responses');
   if (body.previous_response_id != null || body.conversation != null) throw unsupported('首版不保存上游会话，请发送完整 input，不支持 previous_response_id 或 conversation');
@@ -255,17 +314,24 @@ function toolResultText(block) {
   return block.is_error ? `[工具返回错误]\n${content}` : content;
 }
 
-function normalizeMessages(body) {
+function systemMessage(value) {
+  const content = contentParts(value, 'messages', 'system');
+  if (Array.isArray(content) && content.some((part) => part.type !== 'text')) throw unsupported('system 只支持文本');
+  return { role: 'system', content };
+}
+
+function normalizeMessages(body, ccSwitch) {
   checkKeys(body, ['model', 'messages', 'system', 'stream', 'max_tokens', 'tools', 'tool_choice', 'temperature', 'top_p', 'stop_sequences', 'metadata', 'thinking', 'output_config', 'service_tier'], 'Messages');
   if (!Array.isArray(body.messages) || !body.messages.length) throw invalid('messages 必须是非空数组');
   const messages = [];
-  if (body.system !== undefined) {
-    const content = contentParts(body.system, 'messages', 'system');
-    if (Array.isArray(content) && content.some((part) => part.type !== 'text')) throw unsupported('system 只支持文本');
-    messages.push({ role: 'system', content });
-  }
+  if (body.system !== undefined) messages.push(systemMessage(body.system));
   for (const raw of body.messages) {
     const message = object(raw, '消息');
+    if (ccSwitch && message.role === 'system') {
+      checkKeys(message, ['role', 'content'], 'system');
+      messages.push(systemMessage(message.content));
+      continue;
+    }
     if (!['user', 'assistant'].includes(message.role)) throw invalid('Messages 只支持 user 和 assistant 消息');
     if (typeof message.content === 'string') {
       messages.push({ role: message.role, content: message.content });
@@ -325,7 +391,7 @@ function normalizeMessages(body) {
   return out;
 }
 
-export function normalizeRequest(protocol, body) {
+export function normalizeRequest(protocol, body, { ccSwitch = false, toolNames } = {}) {
   if (!protocols.has(protocol)) throw invalid('未知入口协议');
   object(body, '请求');
   string(body.model, 'model');
@@ -335,7 +401,9 @@ export function normalizeRequest(protocol, body) {
   }
   if (body.stream !== undefined && typeof body.stream !== 'boolean') throw invalid('stream 必须是布尔值');
   if (protocol !== 'chat' && body.n !== undefined && body.n !== 1) throw unsupported('跨协议转换只支持一个候选回答');
-  const out = protocol === 'chat' ? normalizeChat(body) : protocol === 'responses' ? normalizeResponses(body) : normalizeMessages(body);
+  if (ccSwitch && protocol === 'responses') body = codexRequest(body, toolNames);
+  const out = protocol === 'chat' ? normalizeChat(body) : protocol === 'responses' ? normalizeResponses(body) : normalizeMessages(body, ccSwitch);
+  if (ccSwitch && protocol !== 'chat') delete out.metadata;
   out.model = body.model;
   out.stream = body.stream ?? false;
   return out;
@@ -428,7 +496,11 @@ function callsOf(message) {
   });
 }
 
-export function convertResponse(protocol, response, { model } = {}) {
+function responseTool(toolNames, name) {
+  return toolNames?.get(name) ?? { name };
+}
+
+export function convertResponse(protocol, response, { model, toolNames } = {}) {
   if (!protocols.has(protocol)) throw invalid('未知入口协议');
   if (protocol === 'chat') return { ...response, model: model ?? response.model };
   const choice = completionChoice(response);
@@ -452,7 +524,7 @@ export function convertResponse(protocol, response, { model } = {}) {
   if (text) content.push({ type: 'output_text', text, annotations: [] });
   if (refusal) content.push({ type: 'refusal', refusal });
   if (content.length) output.push({ id: id('msg'), type: 'message', role: 'assistant', status: 'completed', content });
-  for (const call of calls) output.push({ id: id('fc'), type: 'function_call', call_id: call.id, name: call.name, arguments: call.arguments, status: 'completed' });
+  for (const call of calls) output.push({ id: id('fc'), type: 'function_call', call_id: call.id, ...responseTool(toolNames, call.name), arguments: call.arguments, status: 'completed' });
   return { id: id('resp'), object: 'response', created_at: response.created ?? Math.floor(Date.now() / 1000), model: selectedModel, ...responseStatus(choice.finish_reason), output, output_text: text, usage: usageOf(response.usage).responses, error: null, parallel_tool_calls: true, tool_choice: 'auto', tools: [] };
 }
 
@@ -601,8 +673,9 @@ class MessagesStream extends StreamState {
 }
 
 class ResponsesStream extends StreamState {
-  constructor(model) {
+  constructor(model, toolNames) {
     super(model);
+    this.toolNames = toolNames;
     this.responseId = id('resp');
     this.created = Math.floor(Date.now() / 1000);
     this.output = [];
@@ -657,7 +730,7 @@ class ResponsesStream extends StreamState {
     if (!force && (!tool.id || !tool.name || !tool.arguments)) return [];
     const events = [];
     if (!tool.opened) {
-      const item = { id: id('fc'), type: 'function_call', call_id: tool.id, name: tool.name, arguments: '', status: 'in_progress' };
+      const item = { id: id('fc'), type: 'function_call', call_id: tool.id, ...responseTool(this.toolNames, tool.name), arguments: '', status: 'in_progress' };
       const opened = this.openItem(item);
       tool.outputIndex = opened.index;
       tool.item = item;
@@ -710,7 +783,7 @@ class ResponsesStream extends StreamState {
     }
     for (const tool of this.tools.values()) {
       tool.item.status = 'completed';
-      events.push(this.event('response.function_call_arguments.done', { item_id: tool.item.id, output_index: tool.outputIndex, name: tool.name, arguments: tool.arguments || '{}' }));
+      events.push(this.event('response.function_call_arguments.done', { item_id: tool.item.id, output_index: tool.outputIndex, ...responseTool(this.toolNames, tool.name), arguments: tool.arguments || '{}' }));
       events.push(this.event('response.output_item.done', { output_index: tool.outputIndex, item: tool.item }));
     }
     const status = responseStatus(this.finishReason);
@@ -720,7 +793,7 @@ class ResponsesStream extends StreamState {
   }
 }
 
-export async function* convertStream(protocol, chunks, { model } = {}) {
+export async function* convertStream(protocol, chunks, { model, toolNames } = {}) {
   if (!protocols.has(protocol)) throw invalid('未知入口协议');
   if (protocol === 'chat') {
     const seen = new Set();
@@ -741,7 +814,7 @@ export async function* convertStream(protocol, chunks, { model } = {}) {
     yield { data: '[DONE]' };
     return;
   }
-  const converter = protocol === 'messages' ? new MessagesStream(model) : new ResponsesStream(model);
+  const converter = protocol === 'messages' ? new MessagesStream(model) : new ResponsesStream(model, toolNames);
   for await (const chunk of chunks) {
     for (const event of converter.ingest(chunk)) yield event;
   }

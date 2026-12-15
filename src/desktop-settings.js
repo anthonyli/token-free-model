@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ccSwitchApps } from './cc-switch.js';
 import { dataDirectory } from './data-directory.js';
 import { builtinRoutes, normalizeGroups } from './groups.js';
 import { GatewayError } from './errors.js';
 
 const groupFile = 'groups.local.json';
+const ccSwitchFile = 'cc-switch.local.json';
+const ccSwitchIds = new Set(ccSwitchApps.map(app => app.id));
 const kiloFile = 'kilo.local.json';
 const maxBytes = 256 * 1024;
 
@@ -59,6 +62,51 @@ export function readDesktopGroups(directory) {
   }
 }
 
+export function readCCSwitchRoutes(directory) {
+  try {
+    const routes = readPrivateSettings(directory, ccSwitchFile);
+    for (const [app, model] of Object.entries(routes)) {
+      if (!ccSwitchIds.has(app) || (model !== null && (typeof model !== 'string' ||
+        model.length > 1024 || /[\x00-\x1f]/.test(model) || !/^(?:auto(?:-local)?|[a-z0-9._-]+\/.+)$/.test(model)))) return null;
+    }
+    return routes;
+  } catch {
+    // An unreadable selection must not prevent other clients from starting
+    // or turn a local-only selection into an automatic cloud route.
+    return null;
+  }
+}
+
+export function saveCCSwitchRoute(gateway, raw, directory) {
+  if (!gateway.ccSwitchRoutes || Buffer.byteLength(raw) > 8192) throw new Error();
+  const { app, model } = JSON.parse(raw);
+  if (!ccSwitchIds.has(app) || typeof model !== 'string' || model.length > 1024 ||
+      /[\x00-\x1f]/.test(model) || !gateway.models().data.some(entry => entry.id === model)) {
+    throw new GatewayError('分组或模型已不可用，请重新选择', { code: 'invalid_config' });
+  }
+  const routes = { ...gateway.ccSwitchRoutes, [app]: model };
+  save(ccSwitchFile, routes, directory);
+  gateway.ccSwitchRoutes = routes;
+}
+
+// The desktop editor saves one group at a time. Only an unambiguous rename
+// follows the new ID. A deletion pauses that app until the user chooses again.
+function changedCCSwitchRoutes(gateway, groups) {
+  const routes = gateway.ccSwitchRoutes;
+  if (!routes || !Object.keys(routes).length) return routes;
+  const before = gateway.config.groups;
+  const removed = Object.keys(before).filter(id => !Object.hasOwn(groups, id));
+  const added = Object.keys(groups).filter(id => !Object.hasOwn(before, id));
+  const renamed = removed.length === 1 && added.length === 1;
+  let next = routes;
+  for (const [app, model] of Object.entries(routes)) {
+    if (removed.some(id => model === 'group/' + id)) {
+      next = { ...next, [app]: renamed ? 'group/' + added[0] : null };
+    }
+  }
+  return next;
+}
+
 export function saveDesktopGroups(gateway, raw, directory) {
   if (Buffer.byteLength(raw) > maxBytes) throw new Error('路由分组配置过大');
   const groups = normalizeGroups(JSON.parse(raw));
@@ -67,7 +115,16 @@ export function saveDesktopGroups(gateway, raw, directory) {
       throw new GatewayError('此名称已用于内置分组，请换一个名称', { code: 'invalid_config' });
     }
   }
-  save(groupFile, groups, directory);
+  const routes = changedCCSwitchRoutes(gateway, groups);
+  const changed = routes !== gateway.ccSwitchRoutes;
+  if (changed) save(ccSwitchFile, routes, directory);
+  try {
+    save(groupFile, groups, directory);
+  } catch (error) {
+    if (changed) save(ccSwitchFile, gateway.ccSwitchRoutes, directory);
+    throw error;
+  }
+  if (changed) gateway.ccSwitchRoutes = routes;
   gateway.config.groups = groups;
 }
 

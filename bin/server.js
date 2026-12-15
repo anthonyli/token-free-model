@@ -2,7 +2,8 @@
 import { createInterface } from 'node:readline';
 import { initCLI, showModels, showStatus, useSystemProxy, visibleSources } from '../src/cli.js';
 import { startGatewayServer } from '../src/server.js';
-import { saveDesktopGroups, saveDesktopKilo } from '../src/desktop-settings.js';
+import { ccSwitchApps, ccSwitchOrder } from '../src/cc-switch.js';
+import { readCCSwitchRoutes, saveCCSwitchRoute, saveDesktopGroups, saveDesktopKilo } from '../src/desktop-settings.js';
 import { defaultConfig, kiloProvider } from '../src/presets.js';
 import { applyPluginSettings, createPluginController } from '../src/plugin-settings.js';
 import { loadProviderChange, loadWorkspace, settingsFlags, workspaceSettings } from '../src/workspace.js';
@@ -73,6 +74,7 @@ async function main() {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   if (desktop) {
+    gateway.ccSwitchRoutes = readCCSwitchRoutes(dir);
     const kiloSource = path ? 'config' : env.KILO_FREE ? (process.env.KILO_FREE ? 'process' : 'env') : '';
     const canToggleKilo = !kiloSource;
     let lastEvent;
@@ -127,6 +129,7 @@ async function main() {
       print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, canToggleKilo, kiloSource,
         syncingProviders: [...gateway.refreshing.keys()].filter(Boolean),
         groups: gateway.config.groups, builtinGroups: gateway.builtinGroups(), groupsReadOnly: !!path,
+        ccSwitchApps, ccSwitchOrder, ccSwitchRoutes: gateway.ccSwitchRoutes,
         localNoKey: running.localNoKey, canToggleLocalNoKey, busy: pending > 0 });
     };
     report();
@@ -148,6 +151,19 @@ async function main() {
         }
         report();
         print({ status: 'provider-saved', requestID });
+        return;
+      }
+      const route = /^ccswitch:(\d{1,20}):/.exec(line);
+      if (!stopping && route) {
+        const requestID = route[1];
+        try {
+          if (!running.localNoKey) throw new Error();
+          saveCCSwitchRoute(gateway, line.slice(route[0].length), dir);
+          report();
+          print({ status: 'ccswitch-saved', requestID });
+        } catch (error) {
+          print({ status: 'ccswitch-error', requestID, message: error.code === 'invalid_config' ? error.message : '无法保存 CC Switch 设置，请检查免 Key 状态和配置文件权限' });
+        }
         return;
       }
       const save = /^groups:(\d{1,20}):/.exec(line);

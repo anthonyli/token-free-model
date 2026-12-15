@@ -147,6 +147,9 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
       const body = await readBody(request, maxBodyBytes);
       if (controller.signal.aborted) return;
       envelope = await gateway.request(protocol, body, {
+        // Public format hint only. It never authorizes a request or
+        // changes the rules for forwarded traffic and restricted keys.
+        ccSwitch: local && token === 'tf-cc',
         signal: controller.signal,
         sessionId: request.headers['x-tfm-session-id'],
         clientId,

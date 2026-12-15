@@ -3,12 +3,13 @@
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
 import { bundledPlugins } from '../src/plugin-catalog.js';
+import { ccSwitchApps } from '../src/cc-switch.js';
 import { Gateway } from '../src/gateway.js';
 const { chromium }=createRequire(import.meta.url)('playwright');
 const url=new URL('./ui/index.html',import.meta.url).href;
 const catalog=bundledPlugins();
 
-function mockGateway({plugins=[]}={}) {
+function mockGateway({plugins=[],apps=[]}={}) {
   window.discoveryRequests=0;
   window.updateStatus={available:true,autoDownload:true,percent:-1,source:'本机',version:'1.0'};
   const models=Array.from({length:1500},(_,i)=>'qwen/'+(i%2?'chat':'vision')+'-'+i);
@@ -16,7 +17,7 @@ function mockGateway({plugins=[]}={}) {
     id,inputs:['image','text'],outputs:[i%2?'text':'image']
   }))};
   window.snapshot={status:'ready',baseURL:'http://127.0.0.1:3426/v1',canToggleLocalNoKey:true,
-    sources:[source],groups:{demo:['openrouter/'+models[0]]},refreshedAt:1};
+    sources:[source],groups:{demo:['openrouter/'+models[0]]},refreshedAt:1,ccSwitchApps:apps};
   window.mygo={call:async(op,data,...args)=>{
     switch(op) {
       case 'Gateway.Theme':return 'system';
@@ -28,6 +29,17 @@ function mockGateway({plugins=[]}={}) {
       case 'Gateway.ReadDocument':return '## 隐私政策\n正文\n'.repeat(100);
       case 'Gateway.CopyBaseURL':return;
       case 'Gateway.AddToMagpie':return new Promise(resolve=>{window.finishImport=resolve;});
+      case 'Gateway.CCSwitchApps':return window.ccTargets??apps.map(item=>item.id);
+      case 'Gateway.CCSwitchModels':
+        if (window.ccUnavailable) throw Error('offline');
+        return ['auto','auto-local','group/写作','openrouter/'+'long-'.repeat(75)];
+      case 'Gateway.SaveCCSwitchRoute':
+        (snapshot.ccSwitchRoutes??={})[data]=args[0];
+        return;
+      case 'Gateway.AddToCCSwitch':
+        window.ccRequest=[data,...args];
+        window.ccImports=(window.ccImports??0)+1;
+        return new Promise((resolve,reject)=>{window.finishCC=resolve;window.rejectCC=reject;});
       case 'Gateway.CopyGroupName':window.copiedRoute=data;return;
       case 'Gateway.SaveGroups':
         snapshot.groups=JSON.parse(data);
@@ -90,9 +102,9 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     assert.deepEqual(errors,[]);
   };
   try {
-    await page.addInitScript(mockGateway,{plugins:catalog});
+    await page.addInitScript(mockGateway,{plugins:catalog,apps:ccSwitchApps});
     await page.goto(url);
-    for(const id of ['sync','addPlugin','newGroup','pluginFree','exploreFree','copy','magpie','save','groupSave']) {
+    for(const id of ['sync','addPlugin','newGroup','pluginFree','exploreFree','copy','magpie','ccSwitch','ccImport','save','groupSave']) {
       assert.ok(await page.locator('#'+id).evaluate(el=>el.classList.contains('button')),id);
     }
     await page.waitForFunction(()=>document.getElementById('state').textContent.includes('运行中'));
@@ -308,6 +320,8 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     await check();
     await page.keyboard.press('Escape');
     await nav('connect');
+    assert.ok(await page.isDisabled('#ccSwitch'));
+    assert.ok(await page.isVisible('#ccAccess'));
     await click('#localMode');
     assert.equal(await page.isDisabled('#localMode'),true);
     await page.evaluate(async()=>{
@@ -321,6 +335,80 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     assert.ok(await page.isDisabled('#magpie'));
     await page.evaluate(()=>window.finishImport());
     await page.waitForSelector('#magpie:enabled');
+    await page.evaluate(()=>{window.ccUnavailable=true;});
+    await click('#ccSwitch');
+    await page.waitForSelector('#ccRetry');
+    assert.ok(await page.isDisabled('#ccImport'));
+    await check();
+    await page.evaluate(()=>{window.ccUnavailable=false;});
+    await click('#ccRetry');
+    await page.waitForSelector('#ccModel:enabled');
+    assert.deepEqual(await page.locator('#ccApp option').allTextContents(),ccSwitchApps.map(item=>item.name));
+    await page.selectOption('#ccApp','dsh');
+    assert.equal(await page.locator('#ccApp option:checked').innerText(),'DeepSeek Harness');
+    await check();
+    await page.selectOption('#ccApp','workbuddy');
+    assert.match(await page.innerText('#ccHint'),/WorkBuddy/);
+    await page.selectOption('#ccApp','codex');
+    await page.selectOption('#ccModel',{index:3});
+    await check();
+    await page.selectOption('#ccModel','group/写作');
+    await click('#ccImport');
+    assert.deepEqual(await page.evaluate(()=>window.ccRequest),['codex','group/写作',true]);
+    await page.evaluate(()=>poll(true));
+    assert.ok(await page.isDisabled('#ccImport'));
+    await page.evaluate(()=>window.rejectCC(Error('未能打开 CC Switch，请确认已安装')));
+    await page.waitForSelector('#ccError');
+    assert.match(await page.innerText('#ccError'),/TF 已保存选择/);
+    await check();
+    await click('#ccAgain');
+    await page.evaluate(()=>window.finishCC());
+    await page.waitForSelector('#ccDialog',{state:'hidden'});
+    await click('#ccSwitch');
+    await page.selectOption('#ccApp','claude-desktop');
+    assert.match(await page.innerText('#ccHint'),/本地路由/);
+    await click('#ccImport');
+    await page.evaluate(()=>window.finishCC());
+    await page.waitForSelector('#ccDialog',{state:'hidden'});
+    await click('#ccSwitch');
+    await page.selectOption('#ccApp','codex');
+    assert.equal(await page.inputValue('#ccModel'),'group/写作');
+    assert.ok(await page.isVisible('#ccAgain'));
+    await page.selectOption('#ccModel','auto-local');
+    await click('#ccImport');
+    await page.waitForSelector('#ccDialog',{state:'hidden'});
+    assert.equal(await page.evaluate(()=>snapshot.ccSwitchRoutes.codex),'auto-local');
+    assert.equal(await page.evaluate(()=>window.ccImports),3);
+    await click('#ccSwitch');
+    await click('#ccPin');
+    await page.selectOption('#ccModel','group/写作');
+    await click('#ccImport');
+    assert.deepEqual(await page.evaluate(()=>window.ccRequest),['codex','group/写作',false]);
+    assert.equal(await page.evaluate(()=>snapshot.ccSwitchRoutes.codex),'auto-local');
+    await page.evaluate(()=>window.finishCC());
+    await page.waitForSelector('#ccDialog',{state:'hidden'});
+    await page.evaluate(async()=>{snapshot.ccSwitchRoutes.codex=null;await poll()});
+    await click('#ccSwitch');
+    await page.waitForSelector('#ccModel:enabled');
+    assert.equal(await page.inputValue('#ccModel'),'');
+    assert.ok(await page.isDisabled('#ccImport'));
+    await check();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#ccDialog',{state:'hidden'});
+    await page.evaluate(()=>{window.ccTargets=[];});
+    await click('#ccSwitch');
+    await page.waitForSelector('#ccRetry');
+    assert.ok(await page.isDisabled('#ccImport'));
+    assert.match(await page.innerText('#ccError'),/CC Switch 中显示/);
+    await page.evaluate(()=>{window.ccTargets=['workbuddy','kimi','dsh'];});
+    await click('#ccRetry');
+    await page.waitForSelector('#ccModel:enabled');
+    assert.deepEqual(await page.locator('#ccApp option').allTextContents(),['WorkBuddy','Kimi Code','DeepSeek Harness']);
+    assert.equal(await page.inputValue('#ccApp'),'workbuddy');
+    await click('#ccImport');
+    assert.deepEqual(await page.evaluate(()=>window.ccRequest),['workbuddy','auto',true]);
+    await page.evaluate(()=>window.finishCC());
+    await page.waitForSelector('#ccDialog',{state:'hidden'});
     await click('#copy');
     assert.equal(await page.getAttribute('#copy use','href'),'#check');
     await check();

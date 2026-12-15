@@ -812,6 +812,9 @@ function render() {
   $('shortCopy').title=online?'复制完整 API 地址':'网关尚未就绪';
   for (const id of ['shortCopy','copy']) $(id).disabled=!online;
   $('magpie').disabled=!online || $('magpie').hasAttribute('aria-busy');
+  $('ccAccess').hidden=!online || state.localNoKey===true;
+  $('ccSwitch').disabled=!online || state.localNoKey!==true || !!localChange;
+  if (page==='connect') ccSwitch.refresh();
   $('localMode').disabled=!online || !!localChange;
   $('sync').disabled=!online || !!refresh;
   $('sync').title=state.refreshedAt?'上次同步 '+time(state.refreshedAt):'';

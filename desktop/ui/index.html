@@ -230,6 +230,15 @@
         </div>
         <button class="button primary" id="magpie"><svg><use href="#open"/></svg>添加到 Magpie</button>
       </div>
+      <div class="inset integration">
+        <span class="mark pluginLogo"><img src="marks/cc-switch.svg" alt=""></span>
+        <div>
+          <strong>CC Switch</strong>
+          <p id="ccSummary">每个应用只需添加一次 TF，以后在这里切换分组或模型。</p>
+          <p id="ccAccess" hidden>快捷导入需要本机免 Key。使用网关 Key 时，请在 CC Switch 手动配置。</p>
+        </div>
+        <button class="button primary" id="ccSwitch" aria-haspopup="dialog">配置接入<svg aria-hidden="true"><use href="#right"/></svg></button>
+      </div>
     </div>
     <h2>最近请求</h2><p id="event" role="status">暂无请求</p>
     <h2>软件更新</h2>
@@ -240,6 +249,28 @@
   </section>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="ccDialog" aria-labelledby="ccTitle">
+  <form id="ccForm">
+    <div class="dialogHeader">
+      <span class="mark pluginLogo"><img src="marks/cc-switch.svg" alt=""></span>
+      <h2 id="ccTitle">接入 CC Switch</h2>
+      <button type="button" class="icon" id="ccClose" aria-label="关闭"><svg><use href="#close"/></svg></button>
+    </div>
+    <label class="fieldTitle" for="ccApp">目标应用</label>
+    <select id="ccApp" disabled></select>
+    <label class="fieldTitle" for="ccModel">分组或模型</label>
+    <select id="ccModel" aria-describedby="ccMode" disabled></select>
+    <p id="ccMode" class="caption"></p>
+    <label class="check"><input type="checkbox" id="ccPin">把这一项单独添加到 CC Switch</label>
+    <p id="ccHint" class="caption"></p>
+    <p id="ccError" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" id="ccRetry" class="button" hidden>重试</button>
+      <button type="button" id="ccAgain" class="button" hidden><svg aria-hidden="true"><use href="#open"/></svg>重新导入 TF</button>
+      <button type="submit" class="button primary" id="ccImport" disabled><svg aria-hidden="true"><use href="#open"/></svg><span>保存并导入</span></button>
+    </div>
+  </form>
+</dialog>
 <dialog id="pluginDialog" aria-labelledby="pluginTitle">
   <form id="pluginForm" autocomplete="off">
     <div class="dialogHeader">
@@ -321,6 +352,7 @@
 <script src="motion.js"></script>
 <script src="plugin-identity.js"></script>
 <script src="app.js"></script>
+<script src="cc-switch.js"></script>
 <script src="plugins.js"></script>
 <script src="model-details.js"></script>
 <script src="groups.js"></script>

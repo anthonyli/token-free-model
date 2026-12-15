@@ -553,14 +553,25 @@ export class Gateway {
     return until - now;
   }
 
-  async request(protocol, input, { signal, sessionId, clientId, allowedGroups } = {}) {
+  async request(protocol, input, { signal, sessionId, clientId, allowedGroups, ccSwitch = false } = {}) {
     if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
     for (const field of ['models', 'fallbacks', 'provider', 'route', 'api_key', 'apiKey', 'base_url', 'baseURL', 'extra_body']) {
       if (input && Object.hasOwn(input, field)) throw invalid(`${field} 只能由宿主配置，不能在模型请求中覆盖`);
     }
     const type = operations.has(protocol) ? protocol : 'text';
-    const body = type === 'text' ? normalizeRequest(protocol, input) : mediaRequest(type, input);
+    const toolNames = ccSwitch && protocol === 'responses' ? new Map() : undefined;
+    const body = type === 'text' ? normalizeRequest(protocol, input, { ccSwitch, toolNames }) : mediaRequest(type, input);
     const requestedModel = body.model;
+    // Keep the imported ID stable for replies, but use the live target for
+    // selection, session affinity and discovery. Never silently fall back to auto.
+    if (ccSwitch && !allowedGroups && type === 'text' && requestedModel.startsWith('tf-ccswitch-')) {
+      const app = requestedModel.slice('tf-ccswitch-'.length);
+      const target = this.ccSwitchRoutes?.[app];
+      if (typeof target !== 'string' || (!automatic(target) && !this.entries.has(target))) {
+        throw new GatewayError('请在 TF 的应用接入中为 CC Switch 重新选择分组或模型', { status: 404, code: 'model_not_found' });
+      }
+      body.model = target;
+    }
     if (allowedGroups) {
       if (requestedModel === 'auto') body.model = 'group/' + allowedGroups[0];
       else if (!allowedGroups.some(id => 'group/' + id === requestedModel)) {
@@ -750,7 +761,7 @@ export class Gateway {
             }
             checkAbort();
             dispose();
-            const data = convertResponse(protocol, reply, { model: requestedModel });
+            const data = convertResponse(protocol, reply, { model: requestedModel, toolNames });
             observe(reply);
             complete();
             cleanup();
@@ -790,7 +801,7 @@ export class Gateway {
               await iterator.return?.();
             }
           };
-          const converted = convertStream(protocol, chunks(), { model: requestedModel });
+          const converted = convertStream(protocol, chunks(), { model: requestedModel, toolNames });
           let cancelled = false;
           const cancel = () => {
             if (cancelled) return;

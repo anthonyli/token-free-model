@@ -195,9 +195,14 @@ input:where(:not([type=checkbox],.search input,.groupIdField input)):focus,
 .inset{padding:18px}
 .inset p{margin-top:12px}
 .integration{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px 15px;align-items:center}
+.integration+.integration{border-top:1px solid var(--line)}
 .integration .button{min-width:132px}
 .integration p{margin-top:2px}
 .integration .mark{--size:40px}
+#ccForm .mark{--size:30px}
+#ccForm select{width:100%;max-width:100%;text-overflow:ellipsis}
+#ccForm .check{margin-top:16px}
+#ccSummary,#ccHint,#ccMode,#ccError{overflow-wrap:anywhere}
 #localMode{min-height:26px}
 #autoDownload{width:100%;text-align:left;white-space:normal;flex-wrap:nowrap}
 #autoDownload span{color:var(--text)}
@@ -208,7 +213,7 @@ input:where(:not([type=checkbox],.search input,.groupIdField input)):focus,
 #toast{position:fixed;bottom:max(22px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);color:var(--on-solid);background:var(--solid);box-shadow:0 4px 18px #0002;padding:10px 18px;border-radius:10px;font-size:var(--type-control);width:max-content;max-width:min(90%,520px);overflow-wrap:anywhere}
 dialog{width:min(440px,94vw);max-height:92vh;overflow:auto;padding:0;color:var(--text);background:var(--bg);border:none;border-radius:17px;box-shadow:0 24px 90px #11182730,0 3px 10px #0001}
 dialog::backdrop{background:#11182750}
-#editorForm,#groupForm{padding:24px}
+#editorForm,#groupForm,#ccForm{padding:24px}
 .dialogHeader{gap:11px;margin-bottom:10px}
 .dialogHeader h2{font-size:var(--type-dialog);font-weight:640}
 .dialogHeader>:last-child{margin-left:auto}
@@ -223,7 +228,7 @@ input[type=checkbox]{accent-color:var(--solid);margin:0;width:15px;height:15px;f
 #confirmLabel{align-items:flex-start;margin-top:15px;line-height:1.65}
 #confirmLabel input{margin-top:3px}
 #allowance small{font-size:var(--type-caption);display:block;margin-top:6px}
-#formError,#groupError{color:var(--danger);background:var(--error);border-radius:8px;padding:9px 12px;margin-top:12px}
+#formError,#groupError,#ccError{color:var(--danger);background:var(--error);border-radius:8px;padding:9px 12px;margin-top:12px}
 .actions{justify-content:flex-end;flex-wrap:wrap;gap:9px;margin-top:22px}
 .actions .button[type=submit]{min-width:calc(5em + 2 * var(--action-padding))}
 .remove{margin-right:auto;color:var(--danger)}
@@ -403,7 +408,7 @@ input[type=checkbox]{accent-color:var(--solid);margin:0;width:15px;height:15px;f
   .groupTitle{gap:4px 9px}
   #cloudPage .groupTitle[data-section="插件来源"]:has(+[hidden]){padding:12px}
   #cloudPage .groupTitle[data-section="插件来源"]:has(+[hidden]) small{order:1;width:100%}
-  #editorForm,#groupForm{padding:17px}
+  #editorForm,#groupForm,#ccForm{padding:17px}
   .actions{gap:6px}
   #sync{min-width:7.2em}
   #modelDetails .dialogHeader,#modelInfo{padding-inline:16px}

@@ -405,6 +405,8 @@ function confirmGroupDelete(id) {
   $('groupDeleteHint').textContent=route
     ?'删除后，使用 group/'+groupId+' 的应用将改用内置分组「'+route.name+'」。渠道和模型会保留。'
     :'删除后，同一工作目录下的桌面端、tfm 命令行和服务都将无法再调用 group/'+groupId+'。渠道和模型会保留。';
+  const apps=ccSwitch.using('group/'+groupId);
+  if (apps.length) $('groupDeleteHint').textContent+=' '+apps.join('、')+' 正通过 CC Switch 跟随此分组。删除后需在「应用接入」中重新选择。';
   $('groupFields').hidden=true;
   $('groupDeleteHint').hidden=false;
   $('groupSave').className='button danger';
