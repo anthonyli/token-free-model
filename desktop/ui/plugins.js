@@ -2,26 +2,16 @@
 
 const pluginPage=(()=>{
   const community='@magpie-community/opencode-';
-  const common=[
-    {name:community+'workbuddy-auth',version:'0.2.70',browserLogin:true,channels:[
+  const presets=[
+    {name:community+'workbuddy-auth',browserLogin:true,channels:[
       ['workbuddy','WorkBuddyAuthPlugin'],['workbuddy-ai','WorkBuddyAIAuthPlugin'],
     ]},
-    {name:community+'cline-auth',version:'0.1.18',channels:[['cline','ClinePlugin']]},
+    {name:community+'cline-auth',channels:[['cline','ClinePlugin']]},
   ];
-  // Suggestions use the same package resolution and review step as discovery.
-  // Opening management alone does not make any network requests.
-  const picks=[
-    {...common[0],displayName:'WorkBuddy',description:'分别管理国内版和国际版账号。',topics:['国内版','国际版']},
-    {...common[1],displayName:'Cline',description:'使用 ClinePass 和账号下的免费模型。',topics:['设备登录','API Key']},
-    {name:community+'kiro-auth',displayName:'Kiro',description:'可沿用本机 Kiro CLI 的登录状态。',topics:['CLI','API Key']},
-    {name:community+'gemini-decision-auth',displayName:'Gemini Decision',description:'用独立项目管理决策模型的额度。',topics:['多模态','多密钥']},
-    {name:community+'minimax-auth',displayName:'MiniMax Code',description:'查看积分余额和 M Plan 用量。',topics:['设备登录','用量']},
-    {name:community+'trae-auth',displayName:'Trae',description:'使用国内版或国际版账号下的模型。',topics:['浏览器登录','实验性']},
-  ].map(pkg=>({...pkg,kind:'provider',source:'community'}));
   for(const name of ['kiro','gemini','githubcopilot','cloudflare','minimax','cline','kimi','trae','qwen','workbuddy','openai','mistral']) {
     $('featureLogos').append(pluginIdentity.logo({name}));
   }
-  const preset=name=>common.find(pkg=>pkg.name===name);
+  const preset=name=>presets.find(pkg=>pkg.name===name);
   const title=name=>preset(name)?.channels.map(([id])=>lookup(id).name).join(' · ') ||
     (name.startsWith(community)?name.slice(community.length).replace(/-auth$/,''):name);
   const installed=name=>data?.packages.find(item=>item.name===name);
@@ -38,7 +28,7 @@ const pluginPage=(()=>{
   const pageSize=48;
   const searchIndex=new WeakMap(), cards=new Map();
   let catalog, fetching=false, catalogError='', limit=pageSize;
-  let data, loading, lastView, lastSuggestions, loadError='', busy=false, login, generation=0, viewRevision=0;
+  let data, loading, lastView, lastMissing, loadError='', busy=false, login, generation=0, viewRevision=0;
 
   async function request(op,options={}) {
     return JSON.parse(await call('PluginAction',JSON.stringify({op,...options})));
@@ -181,29 +171,18 @@ const pluginPage=(()=>{
   function badge(text,tone='') {
     return element('span',text,'pluginTag '+tone);
   }
-  function pluginTags(pkg,compact=false) {
+  function pluginTags(pkg) {
     const tags=element('div','','pluginTags');
-    if (!compact) tags.append(badge(kinds[pkg.kind]||kinds.unknown,pkg.kind));
+    tags.append(badge(kinds[pkg.kind]||kinds.unknown,pkg.kind));
     if(unsupported(pkg)) tags.append(badge('暂不支持运行','unsupported'));
     else if(pkg.kind==='unknown') tags.append(badge('兼容性待确认','unsupported'));
     if(pkg.trial) tags.append(badge(pkg.trial,'trial'));
     else if(pkg.isFree) tags.append(badge('免费 / 试用','trial'));
-    const labels=compact?pkg.topics:pluginIdentity.labels(pkg);
-    for (const label of labels) {
-      if(tags.childElementCount>=(compact?2:3)) break;
+    for (const label of pluginIdentity.labels(pkg)) {
+      if(tags.childElementCount>=3) break;
       if(!pkg.displayName?.toLowerCase().includes(label.toLowerCase())) tags.append(badge(label));
     }
     return tags;
-  }
-
-  function installLine(pkg) {
-    const row=element('article','','pluginPick');
-    const text=element('div','','pluginName');
-    const label=element('strong',pkg.displayName);
-    label.title=pkg.name+(pkg.version?'@'+pkg.version:'');
-    text.append(label,element('p',pkg.description),pluginTags(pkg,true));
-    row.append(pluginIdentity.logo(pkg),text,installButton(pkg));
-    return row;
   }
 
   function catalogCard(pkg,highlight) {
@@ -410,7 +389,7 @@ const pluginPage=(()=>{
     const key=JSON.stringify([ready(),settings?.custom,loadError,!!loading,data,configured]);
     if(key===lastView) return;
     lastView=key;
-    const current=$('installedPlugins'),suggested=$('suggestedPlugins');
+    const current=$('installedPlugins'),orphaned=$('missingPlugins');
     const locked=data?.readOnly || settings?.custom;
     add.disabled=!!loading || !!loadError || !data || locked || !ready();
     const browser=$('pluginBrowser');
@@ -422,13 +401,14 @@ const pluginPage=(()=>{
     else if(loadError) status.append(element('p',loadError,'warn'),button('重试','button',load,'refresh'));
     else if(!ready() || !data) status.append(element('p',ready()?'正在读取插件…':state.status==='error'?'网关已停止，暂时无法管理插件。':'等待网关启动…'));
     if(add.disabled) {
-      if(!loading || locked) { current.replaceChildren(); suggested.replaceChildren(); lastSuggestions=null; }
+      if(!loading || locked) { current.replaceChildren(); orphaned.replaceChildren(); lastMissing=null; }
       return;
     }
     if(wasHidden) motion.change(browser);
     $('installedCount').hidden=!data.packages.length;
     motion.text($('installedCount'),data.packages.length);
-    $('pluginFeature').hidden=!!data.packages.length || !!data.providers.length;
+    const missing=data.providers.filter(p=>!installed(p.package) && !p.external);
+    $('pluginFeature').hidden=!!data.packages.length || !!missing.length;
     if(!data.packages.length) current.replaceChildren();
     else {
       if(!current.firstChild) current.append(element('h2','已安装'));
@@ -446,25 +426,15 @@ const pluginPage=(()=>{
       });
     }
     renderCatalog();
-    const options=picks.filter(pkg=>!installed(pkg.name));
-    const missing=data.providers.filter(p=>!installed(p.package) && !p.external);
-    const suggestions=JSON.stringify([options,missing,missing.map(p=>providerKey(p.id))]);
-    if(suggestions===lastSuggestions) return;
-    lastSuggestions=suggestions;
-    suggested.replaceChildren();
-    if(options.length) {
-      const heading=element('div','','groupTitle');
-      heading.append(element('h2','常用供应商'),button('浏览全部插件','modelLink',()=>discover(),'right'));
-      const panel=element('div','','pluginPicks');
-      panel.append(...options.map(installLine));
-      suggested.append(heading,panel);
-    }
+    const missingKey=JSON.stringify([missing,missing.map(p=>providerKey(p.id))]);
+    if(missingKey===lastMissing) return;
+    lastMissing=missingKey;
+    orphaned.replaceChildren();
     if(missing.length) {
       const panel=element('div','','panel');
       panel.append(...missing.map(providerLine));
-      suggested.append(element('h2','未安装的插件配置'),panel);
+      orphaned.append(element('h2','未安装的插件配置'),panel);
     }
-
   }
 
   async function manage(source) {
@@ -834,5 +804,14 @@ const pluginPage=(()=>{
     }
   }
 
-  return {render,load,manage};
+  function findProvider(name) {
+    clearFilters();
+    query.value=name;
+    kind.value='provider';
+    if (!name) free.setAttribute('aria-pressed','true');
+    browse(true);
+    $('main').scrollTop=0;
+    query.focus({preventScroll:true});
+  }
+  return {render,load,manage,findProvider};
 })();

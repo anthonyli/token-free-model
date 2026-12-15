@@ -12,10 +12,8 @@
 #pluginRefresh{margin-left:auto}
 #pluginCount{flex:1;min-width:0;min-height:1.55em;margin-left:4px}
 #pluginLibrary h2{font-size:var(--type-section);font-weight:630}
-#installedPlugins h2{margin-bottom:12px}
-#suggestedPlugins h2:not(:first-child),#installedPlugins:not(:empty)~#suggestedPlugins{margin-top:30px}
-#suggestedPlugins .groupTitle{justify-content:space-between;margin-bottom:0}
-#suggestedPlugins .modelLink{color:var(--dim)}
+#installedPlugins h2,#missingPlugins h2{margin-bottom:12px}
+#installedPlugins:not(:empty)~#missingPlugins:not(:empty){margin-top:30px}
 
 .pluginLogo{--size:48px;width:var(--size);height:var(--size);flex:none;border-radius:25%;background:#fff;
   box-shadow:0 0 0 1px #151c2d0d,0 2px 5px #151c2d0b;overflow:hidden}
@@ -43,7 +41,7 @@
 /* The local introduction is only shown before the first installation. */
 #pluginFeature{
   position:relative;isolation:isolate;overflow:hidden;border-radius:18px;
-  padding:28px 32px;margin-bottom:30px;background:var(--feature);
+  padding:28px 32px;background:var(--feature);
   --feature:linear-gradient(97deg,#f8f5f1 12%,#f8f5f1e8 28%,transparent 72%),
     linear-gradient(165deg,#e2defd 38%,#f6eef1 64%,#ffcfb2)
 }
@@ -65,24 +63,23 @@
 
 /* Entries align to a shared baseline. Keep the action beside the title,
    giving longer descriptions the entire width below it. */
-#pluginResults,.pluginPicks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(30px,4cqi,56px)}
+#pluginResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:clamp(30px,4cqi,56px)}
 #pluginResults :is(.empty,.note){grid-column:1/-1}
-.pluginCard,.pluginPick{
+.pluginCard{
   --action:var(--action-min);
   display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:15px;
   align-items:start;padding:17px 0;border-bottom:1px solid var(--line);min-width:0
 }
 .pluginCard:has(.replaceVersion){--action:80px}
-.pluginCard>.pluginLogo,.pluginPick>.pluginLogo{margin-top:3px;grid-area:1/1}
-.pluginCard>.pluginName,.pluginPick>.pluginName{grid-area:1/2}
-.pluginCard .pluginHeading,.pluginCard .pluginByline,.pluginPick .pluginName>strong{margin-right:calc(var(--action) + 10px)}
-.pluginPick .pluginName>strong{display:block;min-height:24px}
-.pluginCard>.button,.pluginPick>.button{
+.pluginCard>.pluginLogo{margin-top:3px;grid-area:1/1}
+.pluginCard>.pluginName{grid-area:1/2}
+.pluginCard .pluginHeading,.pluginCard .pluginByline{margin-right:calc(var(--action) + 10px)}
+.pluginCard>.button{
   grid-area:1/2;justify-self:end;width:var(--action);padding:0
 }
 .pluginName{min-width:0;overflow-wrap:anywhere;flex:1}
 .pluginName strong{font-size:var(--type-name);font-weight:580;line-height:1.55}
-.pluginName p,.pluginDescription{font-size:var(--type-control);color:var(--dim);line-height:1.6;margin-top:5px}
+.pluginDescription{font-size:var(--type-control);color:var(--dim);line-height:1.6;margin-top:5px}
 .pluginName summary{display:block;cursor:pointer;list-style:none;outline-offset:4px;border-radius:4px}
 .pluginName summary::-webkit-details-marker{display:none}
 .pluginHeading,.pluginByline,.pluginTags{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -129,7 +126,7 @@
   .pluginHeading svg{transition:transform var(--feedback) var(--arrive)}
 }
 @container plugins (max-width:800px){
-  #pluginResults,.pluginPicks{grid-template-columns:minmax(0,1fr)}
+  #pluginResults{grid-template-columns:minmax(0,1fr)}
   #featureLogos{width:45%;right:2%}
   #pluginFeature{padding:23px}
   #pluginFeature p{max-width:53%}
@@ -145,14 +142,14 @@
   #pluginFree svg{display:none}
   #pluginCount{order:1;flex-basis:100%;margin:1px 0}
   #pluginCatalog select{flex:1;max-width:170px;padding-left:8px}
-  #pluginFeature{padding:18px;margin-bottom:21px}
+  #pluginFeature{padding:18px}
   #pluginFeature p{display:none}
   #featureLogos{width:52%;right:-6%;gap:13px 10%;grid-template-columns:repeat(3,1fr)}
   #featureLogos .pluginLogo:nth-child(2n){transform:none}
   #featureLogos .pluginLogo:nth-child(3n+2){transform:translateY(30%)}
   #exploreFree{margin-top:11px}
-  .pluginCard,.pluginPick{padding:16px 0;gap:10px}
-  .pluginCard>.pluginLogo,.pluginPick>.pluginLogo{--size:40px}
+  .pluginCard{padding:16px 0;gap:10px}
+  .pluginCard>.pluginLogo{--size:40px}
   .packageLine{display:grid;grid-template-columns:auto minmax(0,1fr) auto;padding:12px;gap:8px}
   .packageLine .pluginName{grid-column:2/-1}
   .packageLine button:first-of-type{grid-column:2;justify-self:end}

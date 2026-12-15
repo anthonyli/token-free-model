@@ -4,12 +4,14 @@ import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
 import { bundledPlugins } from '../src/plugin-catalog.js';
 import { ccSwitchApps } from '../src/cc-switch.js';
-import { Gateway } from '../src/gateway.js';
+import { createGateway } from '../src/gateway.js';
+import { pricing } from '../src/pricing.js';
+import { freeDirectory } from '../src/free-directory.js';
 const { chromium }=createRequire(import.meta.url)('playwright');
 const url=new URL('./ui/index.html',import.meta.url).href;
 const catalog=bundledPlugins();
 
-function mockGateway({plugins=[],apps=[]}={}) {
+function mockGateway({plugins=[],apps=[],directory}={}) {
   window.discoveryRequests=0;
   window.updateStatus={available:true,autoDownload:true,percent:-1,source:'本机',version:'1.0'};
   const models=Array.from({length:1500},(_,i)=>'qwen/'+(i%2?'chat':'vision')+'-'+i);
@@ -21,6 +23,16 @@ function mockGateway({plugins=[],apps=[]}={}) {
   window.mygo={call:async(op,data,...args)=>{
     switch(op) {
       case 'Gateway.Theme':return 'system';
+      case 'Gateway.FreeDirectory':return JSON.stringify(directory);
+      case 'Gateway.ModelChecks':return JSON.stringify({version:1,checks:directory?[
+        {model:'openrouter/qwen/chat-1',type:'text',status:'ok',ms:1250,checkedAt:'2026-12-15T08:41:00Z',reason:'返回有效文本'},
+        {model:'openrouter/qwen/chat-1',type:'text',status:'failed',checkedAt:'2026-12-15T08:30:00Z',reason:'旧记录'},
+        {model:'openrouter/qwen/vision-0',type:'image',status:'failed',checkedAt:'2026-12-15T08:42:00Z',reason:'请求限流（429）'},
+        {model:'openrouter/qwen/chat-3',type:'text',status:'skipped',checkedAt:'2026-12-15T08:43:00Z',reason:'免费资格未确认'},
+        {model:'openrouter/qwen/chat-5',type:'image',status:'ok',checkedAt:'2026-12-15T08:44:00Z'},
+        {model:'other/qwen/chat-7',type:'text',status:'ok',checkedAt:'2026-12-15T08:44:00Z'}
+      ]:[]});
+      case 'Gateway.OpenOffer':window.lastOffer=data;return;
       case 'Gateway.SetTheme':window.lastTheme=data;return;
       case 'Gateway.UpdateStatus':return structuredClone(window.updateStatus);
       case 'Gateway.InstallUpdate':throw Error('更新包校验失败');
@@ -53,7 +65,7 @@ function mockGateway({plugins=[],apps=[]}={}) {
       case 'Gateway.Refresh':throw Error('offline');
       case 'Gateway.RevealProviderKey':return new Promise(resolve=>{window.completeReveal=resolve;});
       case 'Gateway.PluginAction': {
-        if(JSON.parse(data).op==='list') return '{"providers":[],"packages":[]}';
+        if(JSON.parse(data).op==='list') return JSON.stringify(window.pluginList??{providers:[],packages:[]});
         if(JSON.parse(data).op==='discover') {
           window.discoveryRequests++;
           return JSON.stringify({warnings:[],packages:plugins});
@@ -84,7 +96,8 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
   const check=async()=>{
     const overflow=await page.evaluate(()=>[...document.querySelectorAll(
       'main,aside,.windowBar,.brand,#update,.windowTools,.barPanel,.gateway,nav,nav button,header,.actions,.source,.model,.groupTitle,.panel,dialog[open],#toast,#event,'+
-      '.pluginCard,.pluginPick,.pluginName,.pluginTags,.packageLine,#pluginTools,.routeHead,.routeName,.routeMembers,#magpieGroupError'
+      '.pluginCard,.pluginName,.pluginTags,.packageLine,#pluginTools,.routeHead,.routeName,.routeMembers,#magpieGroupError,'+
+      '.offer,.offerModels,.offerInfo,.offerScope,#directoryTools,#offerTypes,.priceNotice,.disabledPrice'
     )].filter(n=>n.clientWidth && n.scrollWidth>n.clientWidth+1).map(n=>n.id||n.className||n.tagName));
     assert.deepEqual(overflow,[]);
     assert.deepEqual(await page.evaluate(()=>innerWidth<=720?[]:
@@ -102,7 +115,7 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     assert.deepEqual(errors,[]);
   };
   try {
-    await page.addInitScript(mockGateway,{plugins:catalog,apps:ccSwitchApps});
+    await page.addInitScript(mockGateway,{plugins:catalog,apps:ccSwitchApps,directory:freeDirectory()});
     await page.goto(url);
     for(const id of ['sync','addPlugin','newGroup','pluginFree','exploreFree','copy','magpie','ccSwitch','ccImport','save','groupSave']) {
       assert.ok(await page.locator('#'+id).evaluate(el=>el.classList.contains('button')),id);
@@ -235,6 +248,50 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     await page.keyboard.press('Escape');
     await page.evaluate(()=>window.completeReveal('test'));
     assert.deepEqual(await page.locator('#secret').evaluate(el=>[el.value,el.type]),['','password']);
+    await page.fill('#offerSearch','AgNeS');
+    assert.equal(await page.textContent('#offerCount'),'1 个平台');
+    assert.equal(await page.inputValue('.sitePicker'),'agnes-cn');
+    assert.deepEqual(await page.locator('.offerModels b').allTextContents(),['文本','图片','视频']);
+    assert.deepEqual(await page.locator('.offerModels span').allTextContents(),[
+      'Agnes 3.0 Flash','Image 2.0 Flash、Image 2.1 Flash、Image 2.5 Flash','Video 2.5 Flash'
+    ]);
+    await page.selectOption('.sitePicker','agnes');
+    await click('.offerScope .external');
+    assert.equal(await page.evaluate(()=>window.lastOffer),'https://wiki.agnes-ai.com/en/docs/pricing');
+    await click('#providerList [data-id=agnes] .button');
+    assert.match(await page.textContent('#editTitle'),/国际站/);
+    assert.equal(await page.isVisible('#confirmUse'),true);
+    await page.keyboard.press('Escape');
+    await click('#offerTypes [value=image]');
+    assert.deepEqual(await page.locator('.offerModels b').allTextContents(),['图片']);
+    await click('#offerTypes [value=audio]');
+    assert.equal(await page.locator('.offer').count(),0);
+    await click('#providerList .empty button');
+    await page.selectOption('#offerCost','free');
+    assert.equal(await page.locator('[data-platform=cloudflare]').count(),0);
+    await click('#providerList [data-id=bilibili] .button');
+    assert.equal(await page.isVisible('#fields'),false);
+    assert.equal(await page.textContent('#save'),'启用翻译');
+    await page.keyboard.press('Escape');
+    await page.selectOption('#offerCost','credit');
+    assert.equal(await page.locator('.sitePicker').count(),0);
+    await click('#providerList [data-id=cloudflare] .button');
+    assert.equal(await page.isVisible('#accountId'),true);
+    await page.keyboard.press('Escape');
+    await page.selectOption('#offerCost','');
+    await page.selectOption('#offerAccess','external');
+    assert.equal(await page.locator('.offer .sourceActions button').count(),0);
+    assert.match(await page.locator('[data-platform=trae] .sourceDetail').textContent(),/仅限产品内/);
+    await page.selectOption('#offerAccess','provider');
+    assert.equal(await page.locator('[data-platform=trae]').count(),0);
+    await page.fill('#offerSearch','MOSS-VL-Realtime-1.0');
+    assert.equal(await page.locator('.offer').count(),0);
+    await page.selectOption('#offerAccess','external');
+    assert.match(await page.locator('.offer').textContent(),/WebSocket/);
+    await page.fill('#offerSearch','');
+    await page.selectOption('#offerAccess','');
+    await checkFreeKeys(page,click,check);
+    await check();
     await page.evaluate(()=>{
       const docs=document.getElementById('openDocs');
       docs.click();
@@ -245,9 +302,34 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     await check();
     await page.keyboard.press('Escape');
     await nav('plugins');
-    await page.waitForSelector('.pluginPick');
+    await page.waitForSelector('#exploreFree');
     assert.equal(await page.evaluate(()=>window.discoveryRequests),0);
-    assert.equal(await page.locator('.pluginPick:not(:has(.pluginLogo img)),.pluginPick:not(:has(.pluginTag))').count(),0);
+    const libraryHeadings=()=>page.locator('#pluginLibrary h2:visible').allTextContents();
+    assert.deepEqual(await libraryHeadings(),['探索免费模型']);
+    assert.equal(await page.locator('#pluginLibrary article').count(),0);
+    await check();
+    // A removed package may leave a saved account. Only this account belongs
+    // in management until the package is reinstalled or the account removed.
+    const library=async list=>page.evaluate(async list=>{
+      window.pluginList=list;
+      await pluginPage.load();
+    },list);
+    const saved={id:'cline',provider:'cline',package:'@magpie-community/opencode-cline-auth',enabled:false};
+    await library({providers:[saved],packages:[]});
+    assert.deepEqual(await libraryHeadings(),['未安装的插件配置']);
+    await click('#missingPlugins .sourceActions .button');
+    assert.match(await page.textContent('#pluginBody'),/插件尚未安装/);
+    assert.ok(await page.isVisible('#pluginBody .remove'));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#pluginDialog',{state:'hidden'});
+    await library({providers:[saved],packages:[{name:saved.package,kind:'provider',version:'0.1.18'}]});
+    assert.deepEqual(await libraryHeadings(),['已安装']);
+    assert.equal(await page.locator('#installedPlugins .source[data-id=cline]').count(),1);
+    assert.equal(await page.locator('#missingPlugins .source').count(),0);
+    await check();
+    await library({providers:[],packages:[]});
+    await page.waitForSelector('#exploreFree');
+    assert.equal(await page.evaluate(()=>window.discoveryRequests),0);
     await check();
     await click('#addPlugin');
     await checkFieldFocus('#pluginDialog input[type=search]');
@@ -414,6 +496,72 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     await check();
 
     await nav('models');
+    await page.selectOption('#checkScope','ok');
+    assert.equal(await page.locator('#modelList .model').count(),1);
+    assert.match(await page.locator('#modelList .model').textContent(),/chat-1.*实测可用.*返回有效文本/);
+    await click('#modelList .model .modelLink');
+    await page.waitForSelector('#modelDetails[open]');
+    await page.evaluate(async()=>{
+      const s=snapshot.sources[0];
+      // An obsolete test record and a stale enabled ID must lose to the latest price.
+      s.priceStatus={checkedAt:Date.now(),expiresAt:Date.now()+60000,disabled:[
+        {id:'qwen/chat-1',outputs:['text'],reason:'官方定价已变为收费'}
+      ]};
+      snapshot.groups.demo.push('openrouter/qwen/chat-1');
+      await poll();
+    });
+    assert.doesNotMatch(await page.textContent('#modelInfo'),/实测可用/);
+    assert.match(await page.textContent('#modelInfo'),/已停用.*官方定价已变为收费/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#modelList .model').count(),0);
+    assert.match(await page.textContent('#modelPrices summary'),/1 个型号已停用.*最近核价/);
+    await click('#modelPrices summary');
+    assert.match(await page.locator('#modelPrices .disabledPrice').innerText(),/qwen\/chat-1[\s\S]*官方定价已变为收费/);
+    await check();
+    await nav('cloud');
+    await page.fill('#offerSearch','qwen/chat-1');
+    assert.doesNotMatch(await page.locator('[data-platform=openrouter] .offerSummary').innerText(),/qwen\/chat-1(?!\d)/);
+    await click('[data-platform=openrouter] .priceNotice summary');
+    assert.match(await page.locator('[data-platform=openrouter] .disabledPrice').innerText(),/官方定价已变为收费/);
+    await check();
+    await page.fill('#offerSearch','');
+    await nav('groups');
+    assert.match(await page.textContent('[data-group=demo] .routeInfo'),/1 个型号因核价停用/);
+    await click('[data-group=demo] .routeToggle');
+    assert.doesNotMatch(await page.textContent('[data-group=demo] .routeMembers'),/qwen\/chat-1/);
+    await nav('models');
+    await page.evaluate(async()=>{
+      snapshot.sources[0].priceStatus={checkedAt:Date.now(),expiresAt:Date.now()+150,disabled:[]};
+      await poll();
+    });
+    await page.waitForFunction(()=>document.getElementById('modelPrices').textContent.includes('核价结果已过期'));
+    assert.equal(await page.locator('#modelList .model').count(),0);
+    assert.match(await page.textContent('#modelPrices summary'),/核价结果已过期/);
+    await page.evaluate(async()=>{
+      delete snapshot.sources[0].priceStatus;
+      snapshot.groups.demo.pop();
+      await poll();
+    });
+    assert.equal(await page.locator('#modelPrices .priceNotice').count(),0);
+    assert.equal(await page.locator('#modelList .model').count(),1);
+    await page.selectOption('#checkScope','failed');
+    assert.equal(await page.locator('#modelList .model').count(),1);
+    assert.match(await page.locator('#modelList .model').textContent(),/vision-0.*实测失败.*429/);
+    await page.selectOption('#checkScope','skipped');
+    assert.match(await page.locator('#modelList .model').textContent(),/chat-3.*已跳过.*免费资格未确认/);
+    await page.selectOption('#checkScope','none');
+    assert.equal(await page.locator('#modelList .checkResult').count(),0);
+    await page.selectOption('#checkScope','');
+    await page.evaluate(async()=>{
+      snapshot.sources.push({provider:'dashscope',allowance:true,kind:'allowance',enabledModels:['my-grant'],
+        directOnly:['my-grant'],modelTypes:[{id:'my-grant',inputs:['text'],outputs:['text']}]});
+      await poll();
+    });
+    assert.equal(await page.locator('#provider option[value=dashscope]').count(),0);
+    await page.selectOption('#priceScope','credit');
+    assert.equal(await page.locator('#modelList .model').count(),1);
+    assert.match(await page.locator('#modelList .model').textContent(),/dashscope\/my-grant.*仅指定调用/);
+    await page.selectOption('#priceScope','free');
     await click('#filters [value=text]');
     await page.fill('#query','chat');
     await check();
@@ -469,10 +617,194 @@ async function checkRouteAction(page,selector,previous,icon,tip,label) {
   await waitForTip('1');
 }
 
+async function checkFreeKeys(page,click,check) {
+  await page.evaluate(async()=>{
+    const call=window.mygo.call;
+    const settings=await call('Gateway.ProviderSettings');
+    settings.providers.agnes={external:true,source:'env',externalField:'AGNES_API_KEY',enabled:true};
+    window.keyChanges=[];
+    let version=0;
+    const revision=()=>(++version).toString(16).padStart(32,'0');
+    const add=id=>{
+      const agnes=id.startsWith('agnes');
+      const s={provider:id,kind:agnes?'agnes':'curated',allowance:!agnes,enabledModels:[],freeKeyRevision:revision(),freeKeyConfirmed:false,
+        priceStatus:{checkedAt:Date.now(),disabled:[
+          {id:agnes?'agnes-3.0-flash':'sample',outputs:['text'],reason:'官网已确认限免，请确认当前密钥。'}
+        ]}};
+      snapshot.sources.push(s);
+      return s;
+    };
+    add('agnes');
+    for (const id of ['elevenlabs','scaledown','unisound']) {
+      settings.providers[id]={external:true,source:'env',externalField:id.toUpperCase()+'_API_KEY',enabled:true};
+      add(id);
+    }
+    snapshot.sources.push({provider:'rime',kind:'curated',catalogOnly:true,catalogModels:['coda'],
+      priceStatus:{checkedAt:Date.now(),reason:'请核实账号套餐',disabled:[
+        {id:'coda',outputs:['audio'],reason:'无法确认剩余赠额'}
+      ]}});
+    window.mygo.call=async(op,id,...args)=>{
+      if (op==='Gateway.ProviderSettings') return settings;
+      if (op==='Gateway.SaveCloudflare') {
+        if ((!settings.providers.cloudflare && !id) || !/^[a-f0-9]{32}$/.test(args[0])) throw Error();
+        settings.providers.cloudflare={managed:true,accountId:args[0]};
+        snapshot.sources=snapshot.sources.filter(s=>s.provider!=='cloudflare');
+        add('cloudflare');
+        return;
+      }
+      if (op==='Gateway.SaveProvider') {
+        if (!['agnes-cn','rime'].includes(id) || !args[0]) throw Error();
+        settings.providers[id]={managed:true};
+        snapshot.sources=snapshot.sources.filter(s=>s.provider!==id);
+        add(id);
+        return;
+      }
+      if (op==='Gateway.SetFreeKey') {
+        const s=snapshot.sources.find(s=>s.provider===id);
+        if (args[0]!==s.freeKeyRevision) throw Error();
+        keyChanges.push([id,args[1]]);
+        s.freeKeyConfirmed=args[1];
+        s.freeKeyRevision=revision();
+        if (s.allowance && args[1]) {
+          s.freeQuota=id==='elevenlabs'?{summary:'剩余 833 个字符',checkedAt:Date.now()}:{summary:'未能查询实时余额，请在平台核实。'};
+          s.priceStatus.disabled=[];
+          s.enabledModels=['sample'];
+        } else delete s.freeQuota;
+        return;
+      }
+      return call(op,id,...args);
+    };
+    window.restoreFreeKeyTest=async()=>{
+      window.mygo.call=call;
+      snapshot.sources=snapshot.sources.filter(s=>s.provider==='openrouter');
+      await poll(true);
+    };
+    await poll(true);
+  });
+  await page.fill('#offerSearch','Agnes');
+  const open=id=>click('#providerList [data-id='+id+'] .button');
+  const save=async()=>{
+    await click('#save');
+    await page.waitForSelector('#editor',{state:'hidden'});
+  };
+  assert.match(await page.innerText('[data-price=agnes] summary'),/请确认当前密钥/);
+  await open('agnes');
+  assert.equal(await page.isVisible('#fields'),false);
+  assert.equal(await page.isChecked('#confirmUse'),false);
+  assert.equal(await page.isDisabled('#save'),true);
+  await click('#confirmUse');
+  assert.equal(await page.textContent('#save'),'确认并核价');
+  await check();
+  await save();
+  assert.match(await page.innerText('#providerList [data-id=agnes]'),/已确认免费密钥/);
+  await open('agnes');
+  assert.equal(await page.isChecked('#confirmUse'),true);
+  await click('#confirmUse');
+  assert.equal(await page.textContent('#save'),'撤销确认');
+  await save();
+  // A changed revision between opening and saving must not be accepted.
+  await open('agnes');
+  await click('#confirmUse');
+  await page.evaluate(async()=>{
+    snapshot.sources.find(s=>s.provider==='agnes').freeKeyRevision='c'.repeat(32);
+    await poll();
+  });
+  assert.equal(await page.isChecked('#confirmUse'),false);
+  assert.equal(await page.isDisabled('#save'),true);
+  assert.match(await page.textContent('#keyTerms'),/确认状态已变化/);
+  await page.keyboard.press('Escape');
+  await open('agnes-cn');
+  assert.equal(await page.isDisabled('#confirmUse'),true);
+  await page.fill('#secret','example-first');
+  await click('#confirmUse');
+  await save();
+  await open('agnes-cn');
+  assert.equal(await page.isChecked('#confirmUse'),true);
+  await page.fill('#secret','example-next');
+  assert.equal(await page.isChecked('#confirmUse'),false);
+  await click('#confirmUse');
+  await page.fill('#secret','example-replaced');
+  assert.equal(await page.isChecked('#confirmUse'),false);
+  await save();
+  assert.deepEqual(await page.evaluate(()=>window.keyChanges),[['agnes',true],['agnes',false],['agnes-cn',true]]);
+  await page.fill('#offerSearch','Rime');
+  assert.match(await page.innerText('[data-price=rime] summary'),/未通过核价.*请核实账号套餐/);
+  await click('[data-price=rime] summary');
+  assert.match(await page.innerText('[data-price=rime] .disabledPrice'),/无法确认剩余赠额/);
+  assert.equal(await page.isEnabled('#providerList [data-id=rime] .button'),true);
+  assert.equal(await page.locator('.offer:has([data-id=rime]) .offerModels').count(),0);
+  await check();
+  // Both a new key and an account-only Cloudflare change need fresh consent.
+  await open('rime');
+  assert.match(await page.textContent('#confirmText'),/Free/);
+  await page.fill('#secret','sample-rime');
+  assert.equal(await page.isChecked('#confirmUse'),false);
+  await click('#confirmUse');
+  await save();
+  assert.match(await page.innerText('[data-id=rime] .freeQuota'),/未能查询/);
+  await page.fill('#offerSearch','Cloudflare');
+  await open('cloudflare');
+  await page.fill('#secret','sample-cloud');
+  assert.equal(await page.isDisabled('#confirmUse'),true);
+  await page.fill('#accountId','a'.repeat(32));
+  assert.match(await page.textContent('#confirmText'),/Workers Free/);
+  assert.match(await page.textContent('#keyTerms'),/账户 ID/);
+  await click('#confirmUse');
+  await save();
+  await open('cloudflare');
+  assert.equal(await page.isChecked('#confirmUse'),true);
+  await page.fill('#accountId','b'.repeat(32));
+  assert.equal(await page.isChecked('#confirmUse'),false);
+  await save();
+  await open('cloudflare');
+  assert.equal(await page.inputValue('#accountId'),'b'.repeat(32));
+  assert.equal(await page.isChecked('#confirmUse'),false);
+  await click('#confirmUse');
+  await save();
+  await open('cloudflare');
+  await click('#confirmUse');
+  await save();
+  await page.fill('#offerSearch','');
+  for (const id of ['elevenlabs','scaledown','unisound']) {
+    await open(id);
+    assert.equal(await page.isVisible('#fields'),false);
+    assert.equal(await page.isChecked('#confirmUse'),false);
+    assert.match(await page.textContent('#confirmText'),/额度|赠额/);
+    await click('#confirmUse');
+    await save();
+    if (id==='elevenlabs') {
+      const quota='[data-id=elevenlabs] .freeQuota';
+      assert.match(await page.innerText(quota),/剩余 833 个字符.*查询/);
+      await page.evaluate(async()=>{
+        const s=snapshot.sources.find(s=>s.provider==='elevenlabs');
+        s.freeQuota={summary:'免费额度已耗尽，暂停使用',blocked:true};
+        await poll();
+      });
+      assert.match(await page.innerText(quota),/额度已耗尽/);
+      assert.equal(await page.locator('[data-id=elevenlabs] .sourceActions .modelLink').count(),0);
+    }
+    await open(id);
+    assert.equal(await page.isVisible('#editorQuota'),true);
+    await click('#confirmUse');
+    await save();
+  }
+  assert.deepEqual(await page.evaluate(()=>window.keyChanges.slice(3)),[
+    ['rime',true],['cloudflare',true],['cloudflare',true],['cloudflare',false],
+    ['elevenlabs',true],['elevenlabs',false],['scaledown',true],['scaledown',false],
+    ['unisound',true],['unisound',false]
+  ]);
+  await check();
+  await page.evaluate(()=>window.restoreFreeKeyTest());
+  await page.fill('#offerSearch','');
+}
+
 async function checkRouteGroups(page,click,check) {
-  const gateway=new Gateway({providers:[{id:'openrouter',baseURL:'https://example.invalid/v1',free:true,
-    models:Array.from({length:1500},(_,i)=>({id:'qwen/'+(i%2?'chat':'vision')+'-'+i,
-      inputs:['text','image'],outputs:[i%2?'text':'image'],capabilities:{code:i===1 || i===3}}))}]});
+  const models=Array.from({length:1500},(_,i)=>({id:'qwen/'+(i%2?'chat':'vision')+'-'+i,
+    inputs:['text','image'],outputs:[i%2?'text':'image'],capabilities:{code:i===1 || i===3}}));
+  const rules=structuredClone(pricing);
+  rules.channels.openrouter='standard';
+  const gateway=await createGateway({pricing:rules,providers:[{id:'openrouter',baseURL:'https://example.invalid/v1',free:true,models}]},
+    {fetch:async()=>Response.json({data:models.map(m=>({...m,free:true}))})});
   const groups=gateway.builtinGroups();
   gateway.close();
   await page.evaluate(async builtins=>{

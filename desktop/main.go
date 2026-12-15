@@ -373,7 +373,8 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 				reply.err = errors.New(cmp.Or(message, "插件操作失败"))
 			}
 			g.finishPlugin(id, reply)
-		case "groups-saved", "groups-error", "provider-saved", "provider-error", "kilo-saved", "kilo-error", "ccswitch-saved", "ccswitch-error":
+		case "groups-saved", "groups-error", "provider-saved", "provider-error", "kilo-saved", "kilo-error",
+			"ccswitch-saved", "ccswitch-error", "freekey-saved", "freekey-error":
 			kind, result, _ := strings.Cut(state["status"].(string), "-")
 			id, _ := state["requestID"].(string)
 			var err error

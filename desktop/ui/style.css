@@ -132,6 +132,7 @@ header:has(#addPlugin:not([hidden])){margin-bottom:19px}
 .warn{color:var(--warning)}
 .retry{border-radius:4px}
 .secondary{display:block;color:var(--muted);font-size:var(--type-caption);margin-top:3px}
+.freeQuota{display:block;font-size:var(--type-caption);margin-top:3px;font-variant-numeric:tabular-nums}
 .caption{font-size:var(--type-caption);line-height:1.7;margin-top:10px}
 .empty{padding:44px 20px;text-align:center;color:var(--dim)}
 .tools{gap:12px;flex-wrap:wrap}
@@ -166,7 +167,12 @@ input:where(:not([type=checkbox],.search input,.groupIdField input)):focus,
 .filters{gap:2px;flex-wrap:wrap;background:var(--tint);border-radius:var(--action-radius);padding:3px}
 .filters button{padding:0 12px;gap:5px;color:var(--dim);min-height:calc(var(--action-height) - 6px);border-radius:calc(var(--action-radius) - 3px)}
 .filters [aria-pressed=true]{color:var(--text);background:var(--wash);font-weight:550}
-#filters{width:fit-content;max-width:100%;margin:14px 0 23px}
+.modelFilters{justify-content:space-between;margin:14px 0 23px}
+#filters{width:fit-content;max-width:100%}
+.checkResult{display:block;color:var(--dim);font-size:var(--type-caption);margin-top:3px;line-height:1.55}
+.checkResult b{font-weight:550}
+.checkResult.ok b{color:var(--online)}
+.checkResult.failed b{color:var(--warning)}
 .model{min-height:48px;gap:12px;font-size:var(--type-control)}
 .model code{flex:1}
 .modelName{flex:1;min-width:0;overflow-wrap:anywhere}

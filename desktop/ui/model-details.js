@@ -17,7 +17,7 @@ function modelVendor(m) {
   if (slash>0) {
     const namespace=m.id.slice(0,slash).toLowerCase().replace(/^~/,'');
     vendor=modelNamespaces.get(namespace);
-  } else if (m.source.provider==='agnes' && /^agnes-\d/.test(m.id)) {
+  } else if (['agnes','agnes-cn'].includes(m.source.provider) && m.id.startsWith('agnes-')) {
     vendor='Agnes AI';
   }
   return vendor ? vendor+'（根据模型 ID 推断）' : '';
@@ -37,6 +37,11 @@ function showModelDetails(m) {
   item('厂商',modelVendor(m)||'未提供');
   item('发布方',detail.publisher);
   item('接入渠道',lookup(m.source.provider).name);
+  const price=findSource(m.source.provider)?.priceStatus;
+  if (price) item('价格核对',priceStamp(price.checkedAt));
+  for (const check of m.checks??[]) {
+    item(outputs[check.type]+'实测',resultLabels[check.status]+' · '+resultSummary(check));
+  }
   const modalities=types=>Object.keys(outputs).filter(t=>t!=='unknown' && types?.includes(t)).map(t=>outputs[t]).join('、');
   item('输入类型',modalities(m.inputs));
   item('输出类型',modalities(m.types));
@@ -53,6 +58,7 @@ function showModelDetails(m) {
   item('许可证',detail.license);
   info.append(list);
   if (detail.description) info.append(element('p',detail.description));
+  $('modelDetails').dataset.model=m.source.provider+'/'+m.id;
   motion.open($('modelDetails'));
   info.scrollTop=0;
 }

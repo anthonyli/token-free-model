@@ -268,7 +268,11 @@ func TestGatewayPipe(t *testing.T) {
 	repo, work := t.TempDir(), t.TempDir()
 	fixture(t, repo, `
 const send = (state) => console.log(JSON.stringify(state));
-send({status:"ready", flag:process.argv[2], preloaded:!!process.env.TEST_DESKTOP_FILE});
+send({status:"ready", flag:process.argv[2], preloaded:!!process.env.TEST_DESKTOP_FILE,
+  sources:[{provider:"openrouter",enabledModels:[],priceStatus:{
+    checkedAt:1797300000123,expiresAt:1797300600123,reason:"免费资格待确认",
+    disabled:[{id:"vendor/model:free",outputs:["text"],reason:"平台已开始收费"}]
+  }}]});
 console.log('ignore this');
 send({status:200, message:"not a snapshot"});
 process.stdin.on('data', (data) => send({status:"ready", command:data.toString()}));
@@ -312,6 +316,17 @@ process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
 	wait("flag", "--desktop")
 	if g.Snapshot()["preloaded"] != false {
 		t.Fatal("runtime preloaded .env ahead of the shared workspace loader")
+	}
+	// The native bridge must retain price decisions from the private pipe,
+	// including large epoch timestamps, even when no model is enabled.
+	source := g.Snapshot()["sources"].([]any)[0].(map[string]any)
+	price := source["priceStatus"].(map[string]any)
+	model := price["disabled"].([]any)[0].(map[string]any)
+	if len(source["enabledModels"].([]any)) != 0 || price["checkedAt"] != float64(1797300000123) ||
+		price["expiresAt"] != float64(1797300600123) || price["reason"] != "免费资格待确认" ||
+		model["id"] != "vendor/model:free" || model["reason"] != "平台已开始收费" ||
+		model["outputs"].([]any)[0] != "text" {
+		t.Fatal("price status did not survive the desktop bridge")
 	}
 	if err := g.Refresh(); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,8 +44,8 @@ func isolatedSettings(t *testing.T, script string) string {
 	}
 	unset("GATEWAY_CONFIG")
 	for id := range providerURLs {
-		for _, suffix := range []string{"API_KEY", "MODELS", "DAILY", "MONTHLY", "TOTAL", "EXPIRES_AT", "TRIAL"} {
-			unset(strings.ToUpper(id) + "_" + suffix)
+		for _, suffix := range []string{"API_KEY", "MODELS", "DAILY", "MONTHLY", "TOTAL", "EXPIRES_AT", "TRIAL", "ACCOUNT_ID"} {
+			unset(providerPrefix(id) + "_" + suffix)
 		}
 	}
 	return work
@@ -53,6 +54,12 @@ func isolatedSettings(t *testing.T, script string) string {
 func TestProviderValidation(t *testing.T) {
 	for id := range providerURLs {
 		entry := providerEntry{Key: "example-value"}
+		if id == "bilibili" {
+			entry.Key = ""
+		}
+		if id == "cloudflare" {
+			entry.AccountID = strings.Repeat("a", 32)
+		}
 		if needsBudget(id) {
 			if _, err := normalizeEntry(id, entry); err == nil {
 				t.Fatalf("%s accepted absent budget", id)
@@ -66,8 +73,8 @@ func TestProviderValidation(t *testing.T) {
 		}
 	}
 	for _, entry := range []providerEntry{
-		{"a\nb", "x", "5"}, {"", "x", "5"}, {"x", "x", "1"}, {"value", "x,x", "1"}, {"value", "x", "0"},
-		{"value", "x", "-2"}, {"value", "x", "2.1"}, {"value", "x", "9007199254740992"}, {"value", "", "2"},
+		{"a\nb", "x", "5", ""}, {"", "x", "5", ""}, {"x", "x", "1", ""}, {"value", "x,x", "1", ""}, {"value", "x", "0", ""},
+		{"value", "x", "-2", ""}, {"value", "x", "2.1", ""}, {"value", "x", "9007199254740992", ""}, {"value", "", "2", ""},
 	} {
 		if _, err := normalizeEntry("groq", entry); err == nil {
 			t.Fatal("bad settings accepted")
@@ -76,6 +83,149 @@ func TestProviderValidation(t *testing.T) {
 	g := &Gateway{}
 	if g.OpenProvider("https://example.invalid") == nil || g.SaveProvider("../trial", "sample", "", "") == nil || g.RemoveProvider("../trial") == nil {
 		t.Fatal("untrusted provider accepted")
+	}
+}
+
+// Run the actual desktop protocol in a temporary workspace. No requests may
+// escape the synthetic catalog/price responses or trigger inference.
+func TestFreeKeyConfirmationPipe(t *testing.T) {
+	work := isolatedSettings(t, `
+const root = process.env.TEST_GATEWAY_ROOT;
+const { agnesPriceFixture } = await import(root+'/test/agnes-price-fixture.js');
+const { pageSources } = await import(root+'/src/official-pages.js');
+Date.now = () => Date.parse('2026-12-15T12:00:00Z'); // Within the ScaleDown grant.
+for (const key of Object.keys(process.env)) {
+  if (key.endsWith('_API_KEY') || key.endsWith('_PLUGIN') || key.startsWith('GATEWAY_')) delete process.env[key];
+}
+Object.assign(process.env, { PORT:'0', PUBLIC_CATALOG:'0', KILO_FREE:'0',
+  LMSTUDIO_BASE_URL:'off', OLLAMA_BASE_URL:'off', LOCAL_BASE_URL:'off' });
+globalThis.fetch = async (url, init) => {
+  const headers=new Headers(init.headers);
+  if (url==='https://api.cloudflare.com/client/v4/graphql' && init.method==='POST' &&
+      headers.get('Authorization')==='Bearer sample-cf') {
+    return Response.json({data:{viewer:{accounts:[{aiInferenceAdaptiveGroups:[{sum:{totalNeurons:200}}]}]}}});
+  }
+  if (init.method && init.method !== 'GET') process.exit(4);
+  if (url==='https://api.elevenlabs.io/v1/user/subscription' && headers.get('xi-api-key')==='sample-eleven') {
+    return Response.json({tier:'free',status:'free',character_count:200,character_limit:10000,
+      max_credit_limit_extension:0,can_extend_character_limit:false});
+  }
+  for (const {url:page,proof,plan} of Object.values(pageSources)) {
+    if (plan && url===page && !headers.has('Authorization') && !headers.has('xi-api-key')) return new Response(proof.join('\n'));
+  }
+  if (url === 'https://wiki.agnes-ai.com/en/docs/pricing.md' && !init.headers.Authorization) {
+    return new Response(agnesPriceFixture());
+  }
+  if (url === 'https://apihub.agnes-ai.com/v1/models' && init.headers.Authorization === 'Bearer sample-original') {
+    return Response.json({data:[{id:'agnes-3.0-flash'}]});
+  }
+  process.exit(5);
+};
+await import(root+'/bin/server.js');
+`)
+	path := filepath.Join(work, ".env")
+	const env = "RIME_TRIAL=1\nRIME_API_KEY=sample-rime\n" +
+		"ELEVENLABS_TRIAL=1\nELEVENLABS_API_KEY=sample-eleven\n" +
+		"SCALEDOWN_TRIAL=1\nSCALEDOWN_API_KEY=sample-scaledown\n" +
+		"UNISOUND_TRIAL=1\nUNISOUND_API_KEY=sample-unisound\n"
+	if err := os.WriteFile(path, []byte(env+"AGNES_API_KEY=sample-original\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd, err := gatewayCommand(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &Gateway{}
+	done := make(chan struct{})
+	go func() { defer close(done); _ = g.run(cmd) }()
+	defer func() { cancel(); <-done }()
+	revision := func(id string, confirmed bool) string {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for {
+			s := g.Snapshot()
+			rows, _ := s["sources"].([]any)
+			for _, row := range rows {
+				src := row.(map[string]any)
+				if src["provider"] != id || src["freeKeyConfirmed"] != confirmed || len(s["syncingProviders"].([]any)) > 0 {
+					continue
+				}
+				models, _ := src["enabledModels"].([]any)
+				media, _ := src["mediaModels"].([]any)
+				if (len(models)+len(media) > 0) != confirmed {
+					t.Fatalf("%s eligibility did not follow the key confirmation: %v", id, src["priceStatus"])
+				}
+				if confirmed && id != "agnes" {
+					quota, _ := src["freeQuota"].(map[string]any)
+					if summary, _ := quota["summary"].(string); summary == "" {
+						t.Fatalf("%s missing account quota explanation", id)
+					}
+					if id == "elevenlabs" || id == "cloudflare" {
+						if quota["remaining"] != float64(9800) || quota["checkedAt"] == nil {
+							t.Fatalf("%s balance did not reach the desktop", id)
+						}
+					} else if quota["remaining"] != nil {
+						t.Fatalf("%s unknown balance was reported as a number", id)
+					}
+				}
+				return src["freeKeyRevision"].(string)
+			}
+			select {
+			case <-done:
+				t.Fatal("test gateway exited")
+			case <-timeout:
+				t.Fatalf("test gateway did not apply key confirmation for %s", id)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	a := revision("agnes", false)
+	for _, attempt := range [][2]string{{"openrouter", a}, {"agnes-cn", a}, {"agnes", strings.Repeat("b", 32)}, {"agnes", "a\n"}, {"agnes\n", a}} {
+		if g.SetFreeKey(attempt[0], attempt[1], true) == nil {
+			t.Fatal("accepted invalid or stale binding")
+		}
+	}
+	if err := g.SetFreeKey("agnes", a, true); err != nil {
+		t.Fatal(err)
+	}
+	b := revision("agnes", true)
+	if g.SetFreeKey("agnes", a, false) == nil || g.SetFreeKey("agnes", b, true) == nil {
+		t.Fatal("accepted stale or repeated confirmation")
+	}
+	if err := g.SetFreeKey("agnes", b, false); err != nil {
+		t.Fatal(err)
+	}
+	c := revision("agnes", false)
+	for _, id := range []string{"rime", "elevenlabs", "scaledown", "unisound"} {
+		if err := g.SetFreeKey(id, revision(id, false), true); err != nil {
+			t.Fatalf("confirm %s: %v", id, err)
+		}
+		if err := g.SetFreeKey(id, revision(id, true), false); err != nil {
+			t.Fatalf("revoke %s: %v", id, err)
+		}
+		revision(id, false)
+	}
+	if err := g.SaveCloudflare("sample-cf", strings.Repeat("a", 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.SetFreeKey("cloudflare", revision("cloudflare", false), true); err != nil {
+		t.Fatal(err)
+	}
+	before := revision("cloudflare", true)
+	if err := g.SaveCloudflare("", strings.Repeat("b", 32)); err != nil {
+		t.Fatal(err)
+	}
+	if revision("cloudflare", false) == before || g.SetFreeKey("cloudflare", before, true) == nil {
+		t.Fatal("changing the account ID must invalidate the previous confirmation")
+	}
+	if err := os.WriteFile(path, []byte(env+"AGNES_API_KEY=sample-replaced\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var rejected settingsRejected
+	if err := g.SetFreeKey("agnes", c, true); !errors.As(err, &rejected) {
+		t.Fatal("gateway must reject a confirmation if the key changed on disk")
 	}
 }
 
@@ -161,8 +311,8 @@ func TestRevealProviderKeyAndSources(t *testing.T) {
 		"agnes":      {Key: "sample-desktop-agnes"},
 		"openrouter": {Key: "sample-desktop-openrouter"},
 		"nvidia":     {Key: "sample-desktop-nvidia"},
-		"groq":       {"sample-desktop-groq", "one", "5"},
-		"ark":        {"sample-desktop-ark", "two", "4"},
+		"groq":       {"sample-desktop-groq", "one", "5", ""},
+		"ark":        {"sample-desktop-ark", "two", "4", ""},
 	}
 	if err := writeProviders(work, entries); err != nil {
 		t.Fatal(err)
@@ -284,7 +434,7 @@ func TestProviderFileSafety(t *testing.T) {
 	if err := os.Mkdir(legacy, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeProviders(work, providerEntries{"groq": {"sample", "one", "2"}}); err != nil {
+	if err := writeProviders(work, providerEntries{"groq": {"sample", "one", "2", ""}}); err != nil {
 		t.Fatal(err)
 	}
 	stored := filepath.Join(legacy, providersFile)
@@ -538,9 +688,9 @@ const { normalizeConfig } = await import(process.env.PRESET_ROOT+'/config.js');
 if (process.env.ARK_API_KEY || process.argv.some(arg => arg.includes('sample-'))) process.exit(4);
 const { config, env } = loadWorkspace({desktop:true});
 const { providers } = normalizeConfig(config, env);
-if (providers.length !== 8) process.exit(1);
+if (providers.length !== Number(process.env.EXPECTED_PROVIDERS)) process.exit(1);
 for (const p of providers) {
-  if (p.catalogOnly || p.apiKey !== 'sample-'+p.id) process.exit(2);
+  if (p.catalogOnly || p.apiKey !== (p.id==='bilibili'?undefined:'sample-'+p.id)) process.exit(2);
   if (p.kind==='allowance' && (p.quota.dailyRequests!==4 || p.models[0].id!=='first')) process.exit(3);
 }`
 			if err := os.WriteFile(script, []byte(check), 0600); err != nil {
@@ -549,6 +699,12 @@ for (const p of providers) {
 			entries := providerEntries{}
 			for id := range providerURLs {
 				p := providerEntry{Key: "sample-" + id}
+				if id == "bilibili" {
+					p.Key = ""
+				}
+				if id == "cloudflare" {
+					p.AccountID = strings.Repeat("a", 32)
+				}
 				if needsBudget(id) {
 					p.Models, p.Daily = "first,second", "4"
 				}
@@ -565,7 +721,7 @@ for (const p of providers) {
 				args = []string{"--no-install", "--no-env-file"}
 			}
 			cmd := exec.CommandContext(t.Context(), binary, append(args, script, "--desktop")...)
-			cmd.Dir, cmd.Env = work, []string{"HOME=" + work, "PRESET_ROOT=" + root}
+			cmd.Dir, cmd.Env = work, []string{"HOME=" + work, "PRESET_ROOT=" + root, "EXPECTED_PROVIDERS=" + strconv.Itoa(len(providerURLs))}
 			if err := cmd.Run(); err != nil {
 				t.Fatal(err)
 			}
@@ -580,6 +736,7 @@ func TestRunningGatewayReloadsOnlyEditedCatalog(t *testing.T) {
 	work := isolatedSettings(t, `
 const root = process.env.TEST_GATEWAY_ROOT;
 const work = process.cwd();
+const { agnesPriceFixture } = await import(root+'/test/agnes-price-fixture.js');
 for (const key of Object.keys(process.env)) {
   if (key.endsWith('_API_KEY') || key.endsWith('_PLUGIN') || key.startsWith('GATEWAY_')) delete process.env[key];
 }
@@ -588,9 +745,10 @@ Object.assign(process.env, { PORT:'0', PUBLIC_CATALOG:'0', KILO_FREE:'0',
   AGNES_API_KEY:'sample-unchanged' });
 let calls = 0;
 globalThis.fetch = async (url, init) => {
+  if (url === 'https://wiki.agnes-ai.com/en/docs/pricing.md') return new Response(agnesPriceFixture());
   if (init.headers.Authorization === 'Bearer sample-unchanged') {
     if (++calls > 1) process.exit(9);
-    return Response.json({data:[{id:'agnes-3.0-flash'}]});
+    return Response.json({group:'default',data:[{id:'agnes-3.0-flash',free:true}]});
   }
   if (init.headers.Authorization !== 'Bearer sample-changed') process.exit(10);
   while (!require('node:fs').existsSync(work+'/release')) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,14 +21,34 @@ import (
 // These IDs and flags match the desktop presets in src/presets.js. URLs and
 // environment variable names cannot be supplied by the WebView.
 var providerURLs = map[string]string{
-	"openrouter":  "https://openrouter.ai/settings/keys",
-	"agnes":       "https://platform.agnes-ai.com/",
-	"nvidia":      "https://build.nvidia.com/settings/api-keys",
-	"ark":         "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
-	"groq":        "https://console.groq.com/keys",
-	"gemini":      "https://aistudio.google.com/apikey",
-	"siliconflow": "https://cloud.siliconflow.cn/account/ak",
-	"modelscope":  "https://modelscope.cn/my/myaccesstoken",
+	"scaledown":        "https://scaledown.ai/auth",
+	"rime":             "https://app.rime.ai/tokens/",
+	"elevenlabs":       "https://elevenlabs.io/app/developers/api-keys",
+	"bilibili":         "https://index-translate.bilibili.com/",
+	"moss":             "https://platform.moss.cn/app/api-keys/",
+	"mimo":             "https://mimo.mi.com/platform/console/api-keys",
+	"agnes-cn":         "https://www.agnes-ai.cn/",
+	"dashscope":        "https://bailian.console.aliyun.com/",
+	"tokenhub":         "https://console.cloud.tencent.com/tokenhub",
+	"antling":          "https://developer.ant-ling.com/",
+	"ucloud":           "https://console.ucloud.cn/modelverse/",
+	"teleai":           "https://console.teleai.com.cn/",
+	"vlmrun":           "https://app.vlm.run/",
+	"cloudflare":       "https://dash.cloudflare.com/?to=/:account/ai/workers-ai",
+	"fortytwo":         "https://platform.fortytwo.network/",
+	"qiniu":            "https://portal.qiniu.com/ai-inference/api-key",
+	"dots":             "https://dots.ai/platform/apikeys",
+	"modelbest":        "https://platform.modelbest.cn/console/keys",
+	"unisound":         "https://maas.unisound.com/admin/subscript",
+	"siliconflow-free": "https://cloud.siliconflow.cn/account/ak",
+	"openrouter":       "https://openrouter.ai/settings/keys",
+	"agnes":            "https://platform.agnes-ai.com/",
+	"nvidia":           "https://build.nvidia.com/settings/api-keys",
+	"ark":              "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
+	"groq":             "https://console.groq.com/keys",
+	"gemini":           "https://aistudio.google.com/apikey",
+	"siliconflow":      "https://cloud.siliconflow.cn/account/ak",
+	"modelscope":       "https://modelscope.cn/my/myaccesstoken",
 }
 
 func (g *Gateway) OpenProvider(id string) error {
@@ -44,22 +65,53 @@ func (g *Gateway) OpenProvider(id string) error {
 }
 
 type providerEntry struct {
-	Key    string `json:"key"`
-	Models string `json:"models,omitempty"`
-	Daily  string `json:"daily,omitempty"`
+	Key       string `json:"key"`
+	Models    string `json:"models,omitempty"`
+	Daily     string `json:"daily,omitempty"`
+	AccountID string `json:"accountId,omitempty"`
 }
 
 func needsBudget(id string) bool {
-	return id != "openrouter" && id != "agnes" && id != "nvidia"
+	switch id {
+	case "scaledown", "rime", "elevenlabs", "bilibili", "moss", "mimo", "openrouter", "agnes", "agnes-cn", "nvidia", "cloudflare", "fortytwo", "qiniu", "modelbest", "dots", "unisound", "siliconflow-free":
+		return false
+	}
+	return true
+}
+
+func providerPrefix(id string) string {
+	return strings.ToUpper(strings.ReplaceAll(id, "-", "_"))
+}
+
+func needsOptIn(id string) bool {
+	switch id {
+	case "openrouter", "agnes", "agnes-cn", "gemini", "groq", "modelscope", "siliconflow":
+		return false
+	}
+	return true
 }
 
 func normalizeEntry(id string, p providerEntry) (providerEntry, error) {
 	if _, ok := providerURLs[id]; !ok {
 		return providerEntry{}, errors.New("未知供应商")
 	}
+	if id == "bilibili" {
+		if p != (providerEntry{}) {
+			return providerEntry{}, errors.New("免密钥翻译不接受密钥或其他配置")
+		}
+		return p, nil
+	}
 	p.Key = strings.TrimSpace(p.Key)
 	if p.Key == "" || len(p.Key) > 4096 || strings.IndexFunc(p.Key, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
 		return providerEntry{}, errors.New("请填写不含空格或换行的 API Key")
+	}
+	if id == "cloudflare" {
+		p.AccountID = strings.TrimSpace(p.AccountID)
+		if _, err := hex.DecodeString(p.AccountID); err != nil || len(p.AccountID) != 32 || p.AccountID == p.Key {
+			return providerEntry{}, errors.New("请填写 32 位 Cloudflare 账户 ID")
+		}
+	} else if p.AccountID != "" {
+		return providerEntry{}, errors.New("该平台不使用账户 ID")
 	}
 	p.Models = strings.TrimSpace(p.Models)
 	p.Daily = strings.TrimSpace(p.Daily)
@@ -122,7 +174,13 @@ func (env externalSettings) file(name string) string {
 }
 
 func (env externalSettings) externalField(id string) string {
-	prefix := strings.ToUpper(id)
+	if id == "bilibili" {
+		if env["BILIBILI_FREE"] {
+			return "BILIBILI_FREE"
+		}
+		return ""
+	}
+	prefix := providerPrefix(id)
 	if env[prefix+"_API_KEY"] {
 		return prefix + "_API_KEY"
 	}
@@ -133,7 +191,10 @@ func (env externalSettings) externalField(id string) string {
 			}
 		}
 	}
-	if (id == "ark" || id == "nvidia") && env[prefix+"_TRIAL"] && !env[prefix+"_TRIAL_ON"] {
+	if id == "cloudflare" && env[prefix+"_ACCOUNT_ID"] {
+		return prefix + "_ACCOUNT_ID"
+	}
+	if (needsOptIn(id) || id == "agnes" || id == "agnes-cn") && env[prefix+"_TRIAL"] && !env[prefix+"_TRIAL_ON"] {
 		return prefix + "_TRIAL"
 	}
 	return ""
@@ -159,8 +220,11 @@ func (env externalSettings) source(field string, managed bool) (string, string) 
 }
 
 func (env externalSettings) enabled(id string) bool {
-	prefix := strings.ToUpper(id)
-	if !env[prefix+"_API_KEY"] || ((id == "ark" || id == "nvidia") && !env[prefix+"_TRIAL_ON"]) {
+	if id == "bilibili" {
+		return env["BILIBILI_FREE_ON"]
+	}
+	prefix := providerPrefix(id)
+	if !env[prefix+"_API_KEY"] || (needsOptIn(id) && !env[prefix+"_TRIAL_ON"]) || (id == "cloudflare" && !env[prefix+"_ACCOUNT_ID"]) || ((id == "agnes" || id == "agnes-cn") && env[prefix+"_TRIAL"] && !env[prefix+"_TRIAL_ON"]) {
 		return false
 	}
 	return !needsBudget(id) || env[prefix+"_MODELS"] && (env[prefix+"_DAILY"] || env[prefix+"_MONTHLY"] || env[prefix+"_TOTAL"] || env[prefix+"_EXPIRES_AT"])
@@ -305,10 +369,10 @@ func (g *Gateway) ProviderSettings() (map[string]any, error) {
 		external := field != ""
 		source, externalField := env.source(field, managed)
 		view[id] = map[string]any{
-			"hasKey":  managed || env[strings.ToUpper(id)+"_API_KEY"],
+			"hasKey":  id != "bilibili" && (managed || env[providerPrefix(id)+"_API_KEY"]),
 			"managed": managed, "external": external,
 			"source": source, "externalField": externalField,
-			"models": entry.Models, "daily": entry.Daily,
+			"models": entry.Models, "daily": entry.Daily, "accountId": entry.AccountID,
 			"enabled": !custom && (managed && !external || env.enabled(id)),
 		}
 	}
@@ -339,6 +403,40 @@ func (g *Gateway) RevealProviderKey(id string) (string, error) {
 
 func (g *Gateway) SaveProvider(id, key, models, daily string) error {
 	return g.changeProvider(id, providerEntry{Key: key, Models: models, Daily: daily}, false)
+}
+
+func (g *Gateway) SaveCloudflare(key, accountID string) error {
+	return g.changeProvider("cloudflare", providerEntry{Key: key, AccountID: accountID}, false)
+}
+
+// The opaque revision identifies the credential the user saw when the
+// dialog opened. Only the gateway knows the key behind an external source.
+func (g *Gateway) SetFreeKey(id, revision string, confirmed bool) error {
+	if _, ok := providerURLs[id]; !ok {
+		return errors.New("该渠道不支持手动确认免费密钥")
+	}
+	if _, err := hex.DecodeString(revision); err != nil || len(revision) != 32 {
+		return errors.New("密钥确认标识无效")
+	}
+	g.settingsMu.Lock()
+	defer g.settingsMu.Unlock()
+	sources, _ := g.Snapshot()["sources"].([]any)
+	for _, item := range sources {
+		source, _ := item.(map[string]any)
+		if source["provider"] != id || source["catalogOnly"] == true || source["freeKeyRevision"] != revision {
+			continue
+		}
+		current, ok := source["freeKeyConfirmed"].(bool)
+		if !ok || current == confirmed {
+			break
+		}
+		action := "off"
+		if confirmed {
+			action = "on"
+		}
+		return g.sendSettings("freekey", id+":"+action+":"+revision)
+	}
+	return errors.New("密钥或确认状态已变化，请重新打开渠道设置")
 }
 
 func (g *Gateway) RemoveProvider(id string) error {
@@ -377,7 +475,7 @@ func (g *Gateway) changeProvider(id string, p providerEntry, remove bool) error 
 		if err != nil {
 			return err
 		}
-		if normal == previous {
+		if exists && normal == previous {
 			return nil
 		}
 		entries[id] = normal

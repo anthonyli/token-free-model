@@ -6,6 +6,7 @@
 <title>TF</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="plugins.css">
+<link rel="stylesheet" href="directory.css">
 <link rel="stylesheet" href="sidebar.css">
 <link rel="stylesheet" href="motion.css">
 </head>
@@ -123,7 +124,7 @@
 <main id="main">
   <header>
     <h1 id="heading">免费渠道</h1>
-    <p id="hint">添加多个渠道后，额度用完会自动切换。</p>
+    <p id="hint">按输出类型查找模型。账号赠额单独列出，用完后可能收费。</p>
     <div class="headerActions">
       <button class="button" id="sync" disabled><svg><use href="#refresh"/></svg><span>同步模型</span></button>
       <button class="button primary" id="addPlugin" aria-haspopup="dialog" hidden><svg><use href="#plus"/></svg>添加插件</button>
@@ -131,7 +132,31 @@
     </div>
   </header>
   <div id="notice" class="note" role="status" hidden></div>
-  <section id="cloudPage" aria-label="云端渠道"></section>
+  <section id="cloudPage" aria-label="云端渠道">
+    <div id="directoryTools" hidden>
+      <div class="tools">
+        <label class="search"><svg aria-hidden="true"><use href="#search"/></svg><input id="offerSearch" type="search" placeholder="搜索平台、型号或用途" aria-label="搜索免费资源" autocomplete="off"></label>
+        <select id="offerAccess" aria-label="按接入方式筛选">
+          <option value="">全部接入方式</option><option value="enabled">已接入</option>
+          <option value="provider">可直接配置</option><option value="plugin">需要插件</option>
+          <option value="external">暂不可接入</option>
+        </select>
+        <select id="offerCost" aria-label="按免费条件筛选">
+          <option value="">全部免费条件</option><option value="free">零价或限免</option><option value="credit">赠额或试用</option>
+        </select>
+      </div>
+      <div class="directoryBar">
+        <div class="filters" id="offerTypes" role="group" aria-label="按资源输出类型筛选"></div>
+        <small id="offerCount" role="status"></small>
+      </div>
+    </div>
+    <div id="directoryStatus" role="status" hidden></div>
+    <div id="providerList"></div>
+    <div id="directoryFooter" hidden>
+      <span id="offerDate"></span>
+      <button id="offerPlugins" class="modelLink">更多免费或试用插件<svg aria-hidden="true"><use href="#right"/></svg></button>
+    </div>
+  </section>
   <section id="pluginsPage" aria-label="插件管理" hidden>
     <div id="pluginStatus" role="status"></div>
     <div id="pluginBrowser" hidden>
@@ -155,7 +180,7 @@
           </div>
           <div id="featureLogos" aria-hidden="true"></div>
         </div>
-        <div id="suggestedPlugins"></div>
+        <div id="missingPlugins"></div>
       </div>
       <div id="pluginCatalog" hidden>
         <div class="groupTitle">
@@ -180,10 +205,21 @@
     <div class="tools">
       <label class="search"><svg><use href="#search"/></svg><input id="query" type="search" placeholder="搜索名称、ID 或厂商" aria-label="搜索名称、ID 或厂商" autocomplete="off"></label>
       <select id="provider" aria-label="按渠道筛选"></select>
+      <select id="priceScope" aria-label="模型来源">
+        <option value="free">免费模型</option><option value="credit">账号赠额与试用</option>
+      </select>
       <label class="check"><input id="onlyEnabled" type="checkbox">仅已启用</label>
     </div>
-    <div class="filters" id="filters" role="group" aria-label="按输出类型筛选"></div>
+    <div class="modelFilters tools">
+      <div class="filters" id="filters" role="group" aria-label="按输出类型筛选"></div>
+      <select id="checkScope" aria-label="按实测结果筛选" hidden>
+        <option value="">全部实测状态</option><option value="ok">实测可用</option>
+        <option value="failed">实测失败</option><option value="skipped">已跳过</option>
+        <option value="pending">等待结果</option><option value="none">暂无记录</option>
+      </select>
+    </div>
     <div id="channelDetail"></div>
+    <div id="modelPrices"></div>
     <div id="rows">
       <div class="groupTitle" role="status" aria-atomic="true"><h2 id="modelCount"></h2><small id="availableCount"></small></div>
       <p id="modelEmpty" class="empty" hidden></p>
@@ -292,6 +328,10 @@
         <input type="password" id="secret" placeholder="粘贴平台提供的 API Key" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="4096">
         <button type="button" id="toggleKey" class="icon" aria-controls="secret" aria-label="显示 API Key" title="显示 API Key"><svg aria-hidden="true"><use href="#eye"/></svg></button>
       </div>
+      <div id="cloudAccount" hidden>
+        <label for="accountId" class="fieldTitle">Cloudflare 账户 ID</label>
+        <input id="accountId" autocomplete="off" placeholder="控制台中的 32 位账户 ID" maxlength="32" spellcheck="false">
+      </div>
       <div id="allowance">
         <label class="fieldTitle" for="modelsInput">模型 ID</label>
         <input id="modelsInput" placeholder="完整模型 ID，多个用逗号分隔" autocomplete="off" spellcheck="false">
@@ -300,7 +340,9 @@
         <small>只限制网关请求次数。请先在平台确认免费额度和计费设置。</small>
       </div>
     </div>
+    <p id="editorQuota" role="status" class="caption" hidden></p>
     <label class="check" id="confirmLabel" hidden><input type="checkbox" id="confirmUse"><span id="confirmText"></span></label>
+    <p id="keyTerms" class="caption" hidden></p>
     <p id="storage" class="caption"></p>
     <p id="formError" role="alert" hidden></p>
     <div class="actions">
@@ -351,6 +393,8 @@
 </dialog>
 <script src="motion.js"></script>
 <script src="plugin-identity.js"></script>
+<script src="prices.js"></script>
+<script src="directory.js"></script>
 <script src="app.js"></script>
 <script src="cc-switch.js"></script>
 <script src="plugins.js"></script>

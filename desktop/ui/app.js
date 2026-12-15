@@ -30,8 +30,8 @@ const channels = {
   nvidia: {name:'NVIDIA Build',mark:'nvidia-color',text:'试用额度，仅限测试和评估',
     hint:'将从 NVIDIA 目录中匹配内置试用模型。试用额度以账号为准。',
     consent:'我仅用于内部测试和评估，不会提交个人信息或机密数据。'},
-  agnes: {name:'Agnes AI',mark:'agnesai',text:'自动匹配账号可用的预设模型',mono:true,
-    hint:'使用 Agnes 平台的密钥。网关会匹配预设模型，价格和免费额度请在平台确认。'},
+  agnes: {name:'Agnes AI 国际站',mark:'agnesai',text:'仅限五款 Flash 试用模型',mono:true,
+    hint:'使用 Agnes 国际站的默认用户试用密钥。Agent Plan 会扣除积分。'},
   gemini: {name:'Gemini',mark:'gemini-color',text:'Google AI Studio 免费层',
     hint:'只填写当前账号享有免费额度的模型。免费层的输入输出可能用于改进产品。'},
   groq: {name:'Groq',mark:'groq',text:'GroqCloud 免费层',
@@ -53,11 +53,15 @@ const channels = {
 const quick = ['openrouter','kilo','nvidia','agnes'];
 const capped = ['gemini','groq','siliconflow','modelscope','ark'];
 const editable = id => (quick.includes(id) && id!=='kilo') || capped.includes(id);
+const isAgnes = id => id==='agnes' || id==='agnes-cn';
 const lookup = id => Object.hasOwn(channels,id) ? channels[id] : { name:id };
+const canConfirmKey = s => !!lookup(s?.provider).freeKeyConsent && !s.catalogOnly &&
+  typeof s.freeKeyConfirmed==='boolean' && /^[a-f0-9]{32}$/.test(s.freeKeyRevision);
+const confirmationType = id => isAgnes(id)?'免费密钥':'免费套餐';
 const local = s => ['local','ollama','lmstudio'].includes(s.kind);
 const time = ms => new Date(ms).toLocaleTimeString('zh-CN',{hour12:false});
 const pages = {
-  cloud: ['免费渠道','添加多个渠道后，额度用完会自动切换。'],
+  cloud: ['免费渠道','按输出类型查找模型。账号赠额单独列出，用完后可能收费。'],
   plugins: ['插件中心',''],
   models: ['模型目录','按渠道或输出类型筛选可用模型。'],
   groups: ['路由分组','点击调用名即可复制，粘贴到应用的模型栏。'],
@@ -203,6 +207,7 @@ function enabledModels(s) {
 }
 function problem(s,noModels='暂无可用模型') {
   if (syncing(s.provider)) return '正在同步…';
+  if (s.priceStatus?.reason || (s.priceStatus?.disabled?.length && !enabledModels(s).size)) return '核价停用';
   if (s.refreshError) return local(s)?'未连接':'同步失败';
   if (s.catalogOnly) return '未启用';
   if (s.quota && !s.quota.allowed) return ({expired:'已过期',unavailable:'计数不可用'})[s.quota.reason] || '额度已用完';
@@ -215,6 +220,15 @@ function budget(s) {
   const parts=Object.entries(s?.quota?.remaining||{}).map(([k,v])=>labels[k]+'剩余 '+v+' 次');
   if(s?.quota?.expiresAt) parts.push('到期 '+new Date(s.quota.expiresAt).toLocaleString('zh-CN'));
   return parts.join(' · ');
+}
+function freeQuotaText(s) {
+  const quota=s?.freeQuota;
+  if (!quota?.summary) return s?.freeKeyConfirmed && !isAgnes(s.provider)?'暂未查到剩余额度，请在平台核实。':'';
+  if (!Number.isFinite(quota.checkedAt)) return quota.summary;
+  const checked=new Date(quota.checkedAt).toLocaleString('zh-CN',{
+    month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false
+  });
+  return quota.summary+' · '+checked+' 查询';
 }
 const navigation=document.querySelector('nav'), scrollPositions=new Map();
 const sidebarToggle=$('sidebarToggle');
@@ -270,7 +284,7 @@ function providerKey(id) {
     !!settings,settings?.custom,settings?.envFile,settings?.configFile,account,
     state.status,id==='kilo' && canToggleKilo(),syncing(id),retries.has(id),
     s && [s.kind,s.catalogOnly,!!s.plugin,!!s.catalogModels?.length,!!s.modelTypes?.length,
-      s.refreshError,s.retryCount,problem(s),budget(s),enabledModels(s).size],
+      s.refreshError,s.retryCount,problem(s),budget(s),enabledModels(s).size,s.priceStatus,s.freeKeyConfirmed,s.freeKeyRevision,s.freeQuota],
   ]);
 }
 function group(container,title,sub,ids,plugins=false) {
@@ -425,6 +439,8 @@ function providerRow(id,detail=false) {
     actions.append(edit);
   } else if (id==='kilo' && canToggleKilo()) {
     actions.append(button(configured?'停用':'启用',configured?'button':'button primary',()=>openEditor(id)));
+  } else if (provider.anonymous && !locked) {
+    actions.append(button(configured?'停用':'启用',configured?'button':'button primary',()=>openEditor(id,configured)));
   } else if (editable(id) && !locked) {
     if (!account.managed) {
       const apply=button('申请 Key','external',()=>applyKey(id),'open');
@@ -438,12 +454,21 @@ function providerRow(id,detail=false) {
     if (!detail && !s.modelTypes?.length) actions.append(element('small','等待服务启动'));
   } else if (locked || (id==='kilo' && s && !s.catalogOnly)) {
     if (!settings?.custom || s) desc.append(configurationSource(account));
+    if (canConfirmKey(s)) {
+      const confirm=button(s.freeKeyConfirmed?'管理确认':'确认'+confirmationType(id),s.freeKeyConfirmed?'button':'button primary',()=>openEditor(id));
+      confirm.setAttribute('aria-label',provider.name+' '+confirm.textContent);
+      actions.append(confirm);
+    }
     if (account.managed) actions.append(button('移除本机记录','button',()=>openEditor(id,true)));
   } else {
     actions.append(element('small','未开放'));
   }
-  const edit=actions.querySelector('.button');
-  if (edit) edit.disabled=!settings || providerBusy(id);
+  if (!pending && canConfirmKey(s)) {
+    desc.append(element('span',(s.freeKeyConfirmed?'已确认':'尚未确认')+confirmationType(id),'secondary'));
+    const remaining=freeQuotaText(s);
+    if (remaining) desc.append(element('span',remaining,'freeQuota'+(s.freeQuota?.blocked?' warn':'')));
+  }
+  for (const edit of actions.querySelectorAll('.button')) edit.disabled=!settings || providerBusy(id);
   if (!pending && s?.refreshError && !s.catalogOnly) row.title=s.refreshError;
   if (!pending && !detail && locked && s?.catalogOnly && s.catalogModels?.length) {
     actions.prepend(button('查看目录','modelLink',()=>viewModels(id),'right'));
@@ -451,7 +476,8 @@ function providerRow(id,detail=false) {
   return row;
 }
 function renderProviders() {
-  const panel=$('cloudPage');
+  if (drawDirectory()) return;
+  const panel=$('providerList');
   const layout=settings?.custom?'custom':'default';
   if (panel.dataset.layout!==layout) {
     panel.replaceChildren();
@@ -474,14 +500,51 @@ function renderProviders() {
 const outputs={text:'文本',image:'图片',video:'视频',audio:'音频',embedding:'向量',rerank:'重排',unknown:'未分类'};
 const inputs={image:'可识图',video:'视频输入',audio:'音频输入'};
 let outputFilter='', providerFilter='', modelLimit=60;
-function viewModels(id) {
+function accountModels(s) {
+  return !!(s?.allowance || s?.kind==='allowance');
+}
+function viewModels(id,type='') {
+  $('priceScope').value=accountModels(findSource(id))?'credit':'free';
   providerFilter=id;
-  outputFilter='';
+  outputFilter=type;
   modelLimit=60;
   $('query').value='';
   $('onlyEnabled').checked=false;
+  $('checkScope').value='';
   viewKey=undefined;
   go('models',true);
+}
+const resultLabels={ok:'实测可用',failed:'实测失败',skipped:'已跳过',pending:'等待结果'};
+let lastChecks='', checkRecords=new Map(), checkSequence=0;
+// Results are dated observations. They don't grant access or affect routing.
+async function readModelChecks() {
+  const sequence=++checkSequence;
+  let raw='', checks=[];
+  try {
+    raw=await call('ModelChecks');
+    if (raw===lastChecks) return;
+    const data=JSON.parse(raw);
+    if (data.version===1 && Array.isArray(data.checks)) checks=data.checks;
+  } catch { raw=''; }
+  if (sequence!==checkSequence || raw===lastChecks) return;
+  const records=new Map();
+  for (const row of checks) {
+    if (!Object.hasOwn(resultLabels,row.status) || !Number.isFinite(Date.parse(row.checkedAt))) continue;
+    const key=row.type+'/'+row.model;
+    const previous=records.get(key);
+    if (!previous || Date.parse(previous.checkedAt)<Date.parse(row.checkedAt)) records.set(key,row);
+  }
+  lastChecks=raw;
+  checkRecords=records;
+  const filter=$('checkScope');
+  filter.hidden=!records.size;
+  if (filter.hidden) filter.value='';
+  catalogKey=undefined;
+  if (page==='models') renderModels();
+}
+function resultSummary(check) {
+  const time=new Date(check.checkedAt).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+  return [time,check.ms>0?(check.ms/1000).toFixed(1)+' 秒':'',check.reason].filter(Boolean).join(' · ');
 }
 function modelRows(source){
   const enabled=source.catalogOnly?new Set():enabledModels(source), candidates=new Set(source.catalogModels);
@@ -493,7 +556,8 @@ function modelRows(source){
     if(!types.length)types.push('unknown');
     const features=Object.keys(inputs).filter(key=>m?.inputs?.includes(key)).map(key=>inputs[key]);
     const active=enabled.has(id);
-    return {source,id,types,features,active,candidate:!active,
+    const checks=active?types.map(type=>checkRecords.get(type+'/'+source.provider+'/'+id)).filter(Boolean):[];
+    return {source,id,types,features,checks,active,candidate:!active,
       inputs:m?.inputs,detail:details.get(id)??{}};
   });
 }
@@ -514,7 +578,7 @@ for (const type of ['',...Object.keys(outputs)]) {
 function modelAction(m) {
   const {provider}=m.source, source=findSource(provider);
   if (m.candidate && editable(provider) && settings && !settings.custom && !info(provider).external) {
-    return button('填入 Key','modelLink',()=>openEditor(provider),'right');
+    return button(lookup(provider).anonymous?'启用':'填入 Key','modelLink',()=>openEditor(provider),'right');
   }
   if (provider==='kilo' && source.catalogOnly && settings && canToggleKilo()) {
     return button('启用','modelLink',()=>openEditor(provider),'right');
@@ -526,10 +590,18 @@ function modelAction(m) {
 function modelRow(m) {
   const row=element('div','','model'), {provider}=m.source;
   const labels=[m.types.map(k=>outputs[k]).join(' / '),...m.features];
+  if (m.source.directOnly?.includes(m.id)) labels.push('仅指定调用');
   const name=element('div','','modelName'), vendor=modelVendor(m);
   name.append(element('code',provider+'/'+m.id));
   if (vendor) name.append(element('span','厂商 · '+vendor,'secondary'));
   else if (m.detail.publisher) name.append(element('span','发布方 · '+m.detail.publisher,'secondary'));
+  for (const check of m.checks) {
+    const line=element('span','','checkResult '+check.status);
+    const label=(m.types.length>1?outputs[check.type]+' · ':'')+resultLabels[check.status];
+    line.append(element('b',label),' · '+resultSummary(check));
+    line.title='本机历史记录，仅代表测试时的账号和网络状态。';
+    name.append(line);
+  }
   const details=button('详情','modelLink',()=>showModelDetails(m),'right');
   details.setAttribute('aria-label','查看 '+provider+'/'+m.id+' 详情');
   details.setAttribute('aria-haspopup','dialog');
@@ -557,11 +629,13 @@ function updateCounts() {
   const available=new Set(sources().filter(s=>!problem(s)).map(s=>s.provider));
   const count=matches.filter(m=>m.active && available.has(m.source.provider)).length;
   motion.text($('modelCount'),matches.length+' 个模型');
-  motion.text($('availableCount'),count+' 个已启用且未受限');
+  const passed=matches.filter(m=>m.checks.some(c=>c.status==='ok' && (!outputFilter || c.type===outputFilter))).length;
+  motion.text($('availableCount'),count+' 个已启用且未受限'+(passed?' · '+passed+' 个实测可用':''));
 }
 function filterModels(reset=true) {
   if (reset) modelLimit=60;
   const phrase=$('query').value.toLowerCase().trim(), active=$('onlyEnabled').checked;
+  const result=$('checkScope').value;
   const sourceModels=providerFilter?catalogModels.filter(m=>m.source.provider===providerFilter):catalogModels;
   const types=new Set(sourceModels.flatMap(m=>m.types));
   if (!types.has(outputFilter)) outputFilter='';
@@ -571,12 +645,16 @@ function filterModels(reset=true) {
   }
   motion.select(filters);
   matches=sourceModels.filter(m=>
+    (!result || (result==='none'
+      ? !m.checks.some(c=>!outputFilter || c.type===outputFilter)
+      : m.checks.some(c=>c.status===result && (!outputFilter || c.type===outputFilter)))) &&
     (!outputFilter || m.types.includes(outputFilter)) && (!active || m.active) && (!phrase || m.search.includes(phrase))
   );
   updateCounts();
   const empty=$('modelEmpty');
   empty.hidden=!!matches.length;
   if (!matches.length) motion.text(empty,sourceModels.length?'没有匹配的模型，请更换筛选条件。':
+    $('modelPrices').querySelector('.warn')?'暂无通过核价的模型，请查看上方核价记录。':
     state.status==='starting'?'正在读取模型目录…':'暂无模型，请先接入渠道或启动本地服务。');
   const focused=modelList.contains(document.activeElement)?document.activeElement.getAttribute('aria-label'):null;
   modelList.hidden=!matches.length;
@@ -589,12 +667,14 @@ function filterModels(reset=true) {
   if (reset) motion.change(matches.length?modelList:empty);
 }
 function renderModels() {
-  const picker=$('provider'), providers=sources().map(s=>s.provider);
+  const visible=sources().filter(s=>accountModels(s)===($('priceScope').value==='credit'));
+  const picker=$('provider'), providers=visible.map(s=>s.provider);
   if (!providers.includes(providerFilter)) providerFilter='';
   if (picker.options.length!==providers.length+1 || providers.some((id,i)=>picker.options[i+1].value!==id)) {
     picker.replaceChildren(new Option('全部渠道',''),...providers.map(id=>new Option(lookup(id).name,id)));
   }
   if (picker.value!==providerFilter) picker.value=providerFilter;
+  renderPriceNotice(providerFilter?[findSource(providerFilter)]:visible);
   // Remaining requests belong to the single channel summary. Individual
   // model rows only care when the channel becomes limited or available.
   const statuses=new Map(sources().map(s=>[s.provider,JSON.stringify([
@@ -612,11 +692,11 @@ function renderModels() {
     updateSource(channel.firstElementChild,providerRow(providerFilter,true));
   }
   detailKey=detail;
-  const key=JSON.stringify([state.status,sources().map(s=>[s.provider,s.catalogOnly,s.enabledModels,s.mediaModels,s.catalogModels,s.modelTypes,s.modelDetails])]);
+  const key=JSON.stringify([state.status,$('priceScope').value,visible.map(s=>[s.provider,s.catalogOnly,s.enabledModels,s.mediaModels,s.catalogModels,s.modelTypes,s.modelDetails,s.directOnly])]);
   const rebuild=catalogKey!==key;
   if (rebuild) {
     catalogKey=key;
-    catalogModels=sources().flatMap(modelRows).sort((a,b)=>Number(b.active)-Number(a.active));
+    catalogModels=visible.flatMap(modelRows).sort((a,b)=>Number(b.active)-Number(a.active));
     for (const m of catalogModels) {
       m.search=[m.source.provider+'/'+m.id,lookup(m.source.provider).name,m.detail.name,m.detail.publisher,modelVendor(m)].join('\n').toLowerCase();
     }
@@ -636,11 +716,58 @@ function renderModels() {
 }
 $('query').oninput=event=>{if (!event.isComposing) filterModels();};
 $('query').oncompositionend=$('onlyEnabled').onchange=()=>filterModels();
+$('checkScope').onchange=()=>filterModels();
+$('priceScope').onchange=()=>{providerFilter=outputFilter='';modelLimit=60;renderModels();};
 $('provider').onchange=()=>{providerFilter=$('provider').value;outputFilter='';modelLimit=60;renderModels()};
 
 const editor=$('editor');
 let editing='', removing=false, saving=false, enableKilo=false;
 const secret=$('secret'), toggleKey=$('toggleKey');
+let freeKeyEdit;
+const confirmUse=$('confirmUse');
+// The gateway binds a saved key to its account. A Cloudflare account
+// change alone is enough to invalidate a pending confirmation.
+function replacementInput() {
+  if (!freeKeyEdit || freeKeyEdit.readOnly) return '';
+  const key=showingStored?'':secret.value.trim();
+  const account=$('accountId').value;
+  return (key || account!==freeKeyEdit.accountId)?account+'\0'+key:'';
+}
+function staleFreeKeyEdit() {
+  return ready() && freeKeyEdit?.revision && freeKeyEdit.revision!==findSource(editing)?.freeKeyRevision;
+}
+function updateFreeKeyEdit() {
+  if (!freeKeyEdit || saving) return;
+  if (staleFreeKeyEdit()) {
+    freeKeyEdit.acceptedInput='';
+    confirmUse.checked=false;
+    confirmUse.disabled=$('save').disabled=$('editorQuota').hidden=true;
+    $('keyTerms').textContent='密钥、账户或确认状态已变化，请重新打开渠道设置。';
+    return;
+  }
+  const {confirmed,revision,readOnly}=freeKeyEdit;
+  const replacement=!!replacementInput();
+  const needsAccount=editing==='cloudflare' && !readOnly;
+  const canEdit=ready() && (revision || replacement && (secret.value.trim() || info(editing).managed)) &&
+    (!needsAccount || /^[a-f0-9]{32}$/i.test($('accountId').value));
+  confirmUse.disabled=!canEdit;
+  $('save').disabled=providerBusy(editing) || (!replacement && (!canEdit || confirmUse.checked===confirmed));
+  $('save').textContent=confirmUse.checked?'确认并核价':!replacement && confirmed?'撤销确认':needsAccount?'保存配置':'保存密钥';
+  const target=editing==='cloudflare'?'密钥或账户 ID':'密钥';
+  $('keyTerms').textContent=(confirmed && !replacement?'取消勾选后可撤销确认。':'')+
+    (readOnly?'仅保存确认记录，不修改外部配置。':'')+
+    '更换'+target+'后需重新确认。'+(!ready()?'请在网关就绪后确认。':'');
+  const source=findSource(editing);
+  const quota=!replacement && revision===source?.freeKeyRevision && freeQuotaText(source);
+  $('editorQuota').hidden=!quota;
+  $('editorQuota').textContent=quota||'';
+  $('editorQuota').classList.toggle('warn',!!source?.freeQuota?.blocked);
+}
+confirmUse.onchange=()=>{
+  if (!freeKeyEdit) return;
+  freeKeyEdit.acceptedInput=confirmUse.checked?replacementInput():'';
+  updateFreeKeyEdit();
+};
 let revealRequest=0, showingStored=false;
 function setKeyVisible(visible) {
   const changed=secret.type!==(visible?'text':'password');
@@ -657,11 +784,21 @@ function hideKey() {
   showingStored=false;
   setKeyVisible(false);
 }
+function resetConfirmation() {
+  if (freeKeyEdit) {
+    // Typing, pasting or filling a replacement never inherits a prior choice.
+    freeKeyEdit.acceptedInput='';
+    confirmUse.checked=!replacementInput() && freeKeyEdit.confirmed;
+    updateFreeKeyEdit();
+  }
+}
+$('accountId').oninput=resetConfirmation;
 secret.oninput=()=>{
   showingStored=false;
   revealRequest++;
   toggleKey.removeAttribute('aria-busy');
   if (!secret.value) setKeyVisible(false);
+  resetConfirmation();
 };
 toggleKey.onclick=async()=>{
   if (saving || removing || !editing || $('fields').hidden) return;
@@ -702,7 +839,7 @@ function openEditor(id,remove=false) {
   const source=findSource(id);
   enableKilo=kilo && (!source || source.catalogOnly===true);
   const readOnly=settings?.custom || acc.external;
-  const fields=!kilo && !remove && !readOnly;
+  const fields=!kilo && !channel.anonymous && !remove && !readOnly;
   const limited=fields && capped.includes(id);
   hideKey();
   $('editorForm').reset();
@@ -714,22 +851,37 @@ function openEditor(id,remove=false) {
       '同一工作目录下的桌面端、命令行和服务下次启动时都会沿用此设置。':channel.hint;
   $('fields').hidden=!fields;
   $('allowance').hidden=!limited;
+  const accountField=fields && !!channel.accountLabel;
+  $('cloudAccount').hidden=!accountField;
+  $('accountId').required=accountField;
+  $('accountId').value=accountField?acc.accountId||'':'';
   $('secret').required=fields && !acc.managed;
   secret.placeholder=acc.managed?'••••••••••••':'粘贴平台提供的 API Key';
   for(const field of ['modelsInput','daily']) $(field).required=limited;
   $('modelsInput').value=limited?acc.models||'':'';
   $('daily').value=limited?acc.daily||'':'';
-  $('confirmLabel').hidden=!fields || !channel.consent;
-  $('confirmUse').required=!$('confirmLabel').hidden;
-  $('confirmText').textContent=channel.consent||'';
+  freeKeyEdit=!remove && channel.freeKeyConsent && (fields || canConfirmKey(source)) ? {
+    revision:canConfirmKey(source)?source.freeKeyRevision:'',
+    confirmed:canConfirmKey(source) && source.freeKeyConfirmed,readOnly,acceptedInput:'',accountId:$('accountId').value
+  } : null;
+  const consent=channel.consent || (limited?'我已核实剩余赠额，并确认用完即停。':'');
+  $('confirmLabel').hidden=!freeKeyEdit && (!fields || !consent);
+  confirmUse.required=!freeKeyEdit && !$('confirmLabel').hidden;
+  confirmUse.disabled=false;
+  confirmUse.checked=!!freeKeyEdit?.confirmed;
+  $('confirmText').textContent=consent;
+  $('editorQuota').hidden=true;
+  $('keyTerms').hidden=!freeKeyEdit;
   $('storage').hidden=!fields;
   $('storage').textContent=(acc.managed?'留空保留已保存的 Key。':'')+'密钥以明文保存到 providers.local.json，供同一工作目录下的桌面端、tfm 命令行和服务共用。';
-  $('save').textContent=remove?'确认移除':kilo?(enableKilo?'启用 Kilo':'停用 Kilo'):acc.managed?'保存更改':'保存并启用';
+  $('save').textContent=channel.anonymous?(remove?'确认停用':'启用翻译'):remove?'确认移除':kilo?(enableKilo?'启用 Kilo':'停用 Kilo'):acc.managed?'保存更改':'保存并启用';
   $('save').className='button '+(remove?'danger':'primary');
-  $('remove').hidden=remove || !acc.managed;
+  $('remove').hidden=remove || !acc.managed || readOnly;
   $('remove').disabled=$('save').disabled=false;
+  updateFreeKeyEdit();
   motion.open(editor);
   if (fields) $('secret').focus();
+  else if (freeKeyEdit) confirmUse.focus();
   else $('cancel').focus();
 }
 $('remove').onclick=()=>openEditor(editing,true);
@@ -738,6 +890,7 @@ function closeEditor() {
   const id=editing;
   hideKey();
   secret.value='';
+  freeKeyEdit=null;
   editing='';
   motion.close(editor);
   if (document.activeElement===document.body) {
@@ -752,13 +905,16 @@ editor.oncancel=e=>{
 };
 $('editorForm').onsubmit=async e=>{
   e.preventDefault();
-  if (!editing || saving || providerBusy(editing)) return;
+  if (!editing || saving || providerBusy(editing) || staleFreeKeyEdit()) return;
   hideKey();
-  const id=editing, kilo=id==='kilo', key=$('secret').value.trim();
+  const id=editing, kilo=id==='kilo', key=freeKeyEdit?.readOnly?'':secret.value.trim();
   const models=$('modelsInput').value.trim(), daily=$('daily').value;
   if (kilo && !canToggleKilo()) return formError('Kilo 配置来源已变更，请关闭后重新查看。');
-  if (!removing && !kilo) {
+  if (!removing && !kilo && !lookup(id).anonymous && !freeKeyEdit?.readOnly) {
     if ((!key && !info(id).managed) || /[^!-~]/.test(key)) return formError('请填写不含空格或换行的 API Key。');
+    if (id==='cloudflare' && (!/^[a-f0-9]{32}$/i.test($('accountId').value) || $('accountId').value===key)) {
+      return formError('请填写 32 位 Cloudflare 账户 ID，与 API 令牌分开。');
+    }
     if (capped.includes(id)) {
       const ids=models.split(/[,，]/).map(s=>s.trim());
       if (ids.some(m=>!m||m.length>512||/\s/.test(m)||m===key) || new Set(ids).size!==ids.length) {
@@ -767,6 +923,15 @@ $('editorForm').onsubmit=async e=>{
       if (!/^[0-9]+$/.test(daily) || !Number.isSafeInteger(Number(daily)) || Number(daily)<1) return formError('每日上限应为正整数。');
     }
   }
+  const replacement=replacementInput();
+  if (freeKeyEdit && !replacement && (!freeKeyEdit.revision || freeKeyEdit.confirmed===confirmUse.checked)) return;
+  // Some password managers can populate a field without an input event.
+  if (freeKeyEdit && confirmUse.checked && freeKeyEdit.acceptedInput!==replacement) {
+    confirmUse.checked=false;
+    freeKeyEdit.acceptedInput='';
+    updateFreeKeyEdit();
+    return formError('密钥或账户已变更，请重新确认。');
+  }
   formError();
   saving=true;
   const focus=document.activeElement;
@@ -774,22 +939,47 @@ $('editorForm').onsubmit=async e=>{
   $('save').setAttribute('aria-busy','true');
   motion.text($('save'),removing?'移除中…':kilo?'切换中…':'保存中…');
   for (const node of $('editorForm').elements) node.disabled=true;
+  let keySaved=false;
+  const saveProvider=()=>id==='cloudflare'?call('SaveCloudflare',key,$('accountId').value):call('SaveProvider',id,key,models,daily);
   try {
     if (kilo) await call('SetKilo',enableKilo);
     else if (removing) await call('RemoveProvider',id);
-    else await call('SaveProvider',id,key,models,daily);
+    else if (freeKeyEdit) {
+      // An active key is represented by a one-time gateway revision. Keep
+      // the revision from the dialog, even if an intervening poll changed it.
+      let {revision,confirmed}=freeKeyEdit;
+      const desired=confirmUse.checked;
+      if (replacement) {
+        await saveProvider();
+        keySaved=true;
+        const current=(await call('Snapshot')).sources?.find(s=>s.provider===id);
+        if (canConfirmKey(current)) {
+          revision=current.freeKeyRevision;
+          confirmed=current.freeKeyConfirmed;
+        } else if (desired) throw Error();
+        else confirmed=false;
+      }
+      if (desired!==confirmed) await call('SetFreeKey',id,revision,desired);
+    } else await saveProvider();
     await poll(!kilo);
+    const keyMessage=freeKeyEdit && (confirmUse.checked?'已确认'+confirmationType(id)+'，仍须通过核价':
+      keySaved?'配置已保存，尚未确认免费资格':'已撤销'+confirmationType(id)+'确认');
     closeEditor();
-    notify(kilo?(enableKilo?'已启用 Kilo':'已停用 Kilo'):
-      removing?'已移除 '+lookup(id).name+' 的本机记录':'已保存 '+lookup(id).name);
+    notify(keyMessage || (kilo?(enableKilo?'已启用 Kilo':'已停用 Kilo'):
+      removing?'已移除 '+lookup(id).name+' 的本机记录':'已保存 '+lookup(id).name));
   } catch (error) {
     $('secret').value='';
     const message=typeof error==='string'?error:error?.message;
-    if (typeof message==='string' && message.startsWith('本地配置已写入，')) {
+    if (freeKeyEdit && (keySaved || !replacement)) {
+      await poll(true);
+      closeEditor();
+      notify(keySaved?'配置已保存，免费确认未完成，请在管理中重新确认。':'无法更新确认状态，请重新打开渠道设置并核对密钥。');
+    } else if (typeof message==='string' && message.startsWith('本地配置已写入，')) {
       await poll(true);
       closeEditor();
       notify('配置已写入本机，网关尚未确认生效，请检查渠道状态。');
     } else {
+      resetConfirmation();
       formError(kilo?'未能切换 Kilo，请检查网关状态和配置文件权限。':'无法保存更改，请检查渠道配置来源和本机文件权限。');
     }
   } finally {
@@ -797,13 +987,17 @@ $('editorForm').onsubmit=async e=>{
     for (const node of $('editorForm').elements) node.disabled=false;
     $('save').removeAttribute('aria-busy');
     motion.text($('save'),label);
+    updateFreeKeyEdit();
     if (editor.open && editor.contains(focus)) focus.focus({preventScroll:true});
   }
 };
 
 function render() {
   const online=ready(), error=state.status==='error';
-  if (editing && !saving) $('remove').disabled=$('save').disabled=providerBusy(editing);
+  if (editing && !saving) {
+    $('remove').disabled=$('save').disabled=providerBusy(editing);
+    updateFreeKeyEdit();
+  }
   const status=online?'运行中':error?'已停止':'启动中';
   gatewayToggle.firstElementChild.className='dot'+(online?' on':error?' bad':'');
   motion.text($('stateText'),status);
@@ -882,6 +1076,7 @@ function finishRefresh() {
 }
 $('sync').onclick=async()=>{
   if (refresh || !ready()) return;
+  readModelChecks();
   const request=refresh={start:state.refreshedAt};
   $('sync').setAttribute('aria-busy','true');
   motion.text($('sync').lastElementChild,'同步中…');
@@ -920,8 +1115,9 @@ async function poll(afterSave=false) {
     const key=JSON.stringify(data);
     if(afterSave || key!==last || Date.now()>=nextCooldown) {
       last=key;
-      state=data;
       const now=Date.now();
+      applyPriceStatus(data,now);
+      state=data;
       nextCooldown=sources().reduce((end,s)=>s.cooldownUntil>now?Math.min(end,s.cooldownUntil):end,Infinity);
       if (localChange && (!ready() || !state.canToggleLocalNoKey || !!state.localNoKey===localChange.target)) {
         finishLocal(localChange,ready() && state.canToggleLocalNoKey?'':'网关状态已变化，请确认访问方式');
@@ -935,6 +1131,8 @@ async function poll(afterSave=false) {
     if (afterSave) readingSavedSettings=false;
   }
 }
+const drawDirectory=setupDirectory();
+readModelChecks();
 render();
 readSettings();
 poll();

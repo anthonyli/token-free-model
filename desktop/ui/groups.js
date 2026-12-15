@@ -27,7 +27,7 @@ function routeRow(kind,id) {
   panel.dataset[kind]=id;
   const key=id.split('/').pop();
   const currentBuiltin=()=>state.builtinGroups.find(group=>group.id===id);
-  const currentMembers=()=>builtin?currentBuiltin().members:state.groups[id];
+  const currentMembers=()=>builtin?currentBuiltin().members:state.groups[id].filter(name=>!priceBlocks.has(name));
   const callName=builtin?id:'group/'+id;
   const title=element('div','','routeName');
   const copy=button('','copyRoute',()=>copyGroup(callName,copy),'duplicate');
@@ -131,8 +131,8 @@ function renderGroups() {
   }
   // Request counters change frequently. Skip the entire catalog pass for unrelated updates.
   const active=sources().filter(s=>!s.catalogOnly && s.plugin?.mode!=='task');
-  const key=JSON.stringify([ready(),readOnly,groups,builtins,active.map(s=>[
-    s.provider,problem(s),s.enabledModels,s.mediaModels,s.modelTypes
+  const key=JSON.stringify([ready(),readOnly,groups,builtins,[...priceBlocks.keys()],active.map(s=>[
+    s.provider,problem(s),s.enabledModels,s.mediaModels,s.modelTypes,s.directOnly
   ])]);
   if (key===lastGroupsView) return;
   lastGroupsView=key;
@@ -140,14 +140,19 @@ function renderGroups() {
   for (const source of active) {
     const status=problem(source);
     for (const model of modelRows(source)) {
-      if (model.active) models.set(source.provider+'/'+model.id,{status,types:model.types});
+      if (model.active && !source.directOnly?.includes(model.id)) models.set(source.provider+'/'+model.id,{status,types:model.types});
     }
   }
   groupModels=models;
   $('builtinGroups').hidden=$('myGroups').hidden=!builtins.length;
   renderRoutes($('builtinList'),'builtin',builtins,readOnly);
   const list=$('groupList');
-  const custom=Object.entries(groups).map(([id,members])=>({id,name:id,members,description:groupChannels(members)}));
+  // Preserve saved membership, so a successful price check can restore it.
+  const custom=Object.entries(groups).map(([id,saved])=>{
+    const members=saved.filter(name=>!priceBlocks.has(name)), stopped=saved.length-members.length;
+    const description=[groupChannels(members),stopped?stopped+' 个型号因核价停用':''].filter(Boolean).join(' · ');
+    return {id,name:id,members,description};
+  });
   list.classList.toggle('panel',custom.length>0);
   renderRoutes(list,'group',custom,readOnly);
   if (!custom.length) {
@@ -200,7 +205,7 @@ function renderMembers(panel,members,expand=false) {
 function groupModelStatus(name,el) {
   const model=groupModels.get(name);
   const warn=!model || !!model.status;
-  const text=warn?model?.status || '已失效':model.types.map(t=>outputs[t]).join(' / ');
+  const text=priceBlocks.has(name)?'核价停用':warn?model?.status || '已失效':model.types.map(t=>outputs[t]).join(' / ');
   if (!el) return element('small',text,warn?'warn':'');
   el.classList.toggle('warn',warn);
   if (el.textContent!==text) el.textContent=text;
