@@ -87,12 +87,19 @@ export function classifyModel(row, hints = {}) {
   const caps = row.capabilities;
   const vision = caps?.vision ?? (Array.isArray(caps) && caps.includes('vision') ? true : hints.vision);
   const raw = declared(row, 'input');
-  const inputs = read(raw ?? [input, vision === true ? 'image' : null]);
+  // A configured direction can fill a gap in a sparse catalog, but cannot
+  // override a declared modality or an identified task such as transcription.
+  const inputs = read(raw ?? (input == null ? hints.configured?.inputs : null) ?? [input, vision === true ? 'image' : null]);
   // A sparse capabilities.input object can describe just a chat extension.
   if (raw && raw === caps?.input && !Array.isArray(raw) && typeof raw === 'object' &&
       raw.text === undefined && input === 'text' && !inputs.includes('unknown')) inputs.unshift('text');
-  const outputs = read(declared(row, 'output') ?? output);
+  const outputs = read(declared(row, 'output') ?? output ?? hints.configured?.outputs);
   return { inputs, outputs };
+}
+
+export function isMediaModel({ inputs, outputs }) {
+  return (inputs.includes('text') || inputs.includes('unknown')) &&
+    outputs.some((type) => types.includes(type) && type !== 'text');
 }
 
 export function isChatModel(row, types = classifyModel(row), hints = {}) {
@@ -103,8 +110,8 @@ export function isChatModel(row, types = classifyModel(row), hints = {}) {
   // Some OpenAI-compatible catalogs expose only IDs. Keep their existing
   // routing policy unless there is positive evidence of an incompatible task.
   if (!types.outputs.includes('text')) {
-    if (declared(row, 'output') != null || output || !types.outputs.includes('unknown')) return false;
+    if (declared(row, 'output') != null || hints.configured?.outputs != null || output || !types.outputs.includes('unknown')) return false;
   }
-  if (declared(row, 'input') != null) return types.inputs.includes('text');
+  if (declared(row, 'input') != null || hints.configured?.inputs != null) return types.inputs.includes('text');
   return !input || input === 'text';
 }

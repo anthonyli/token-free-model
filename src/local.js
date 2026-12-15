@@ -1,4 +1,5 @@
-import { classifyModel, isChatModel } from './modalities.js';
+import { classifyModel, isChatModel, isMediaModel } from './modalities.js';
+import { modelDetail } from './model-details.js';
 
 // A loopback endpoint can still serve remote models. Check the catalog and
 // Ollama's per-model metadata before exposing any model to the router.
@@ -12,13 +13,14 @@ function remote(model) {
     model.type, model.owned_by, model.parent_model].some((value) => typeof value === 'string' && remoteMarker.test(value));
 }
 
-function catalog(rows, identify) {
+function catalog(rows, identify, checkPrice) {
   if (!Array.isArray(rows)) throw new Error('响应中缺少本地模型列表');
   const models = new Map();
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
     const id = identify(row);
     if (typeof id !== 'string' || !id.trim() || id !== id.trim() || id.length > 512 || /[\r\n]/.test(id)) continue;
+    checkPrice(id, row);
     // A conflicting duplicate must never override evidence of remote hosting.
     if (remote(row) || remote(row.details)) models.set(id, null);
     else if (!models.has(id) || (models.get(id) && !isChatModel(row))) models.set(id, row);
@@ -26,9 +28,9 @@ function catalog(rows, identify) {
   return [...models].filter(([, row]) => row);
 }
 
-async function ollamaModels(root, getJSON) {
+async function ollamaModels(root, getJSON, checkPrice) {
   const tags = await getJSON(`${root}/api/tags`);
-  const rows = catalog(tags?.models, (row) => row.name ?? row.model);
+  const rows = catalog(tags?.models, (row) => row.name ?? row.model, checkPrice);
   const results = [];
   const queue = rows.entries();
   let failures = 0;
@@ -42,7 +44,9 @@ async function ollamaModels(root, getJSON) {
         continue;
       }
       if (remote(info) || remote(info?.details)) continue;
-      results[index] = [id, { ...tag, ...info, capabilities: info?.capabilities }];
+      if (info && typeof info === 'object') checkPrice(id, info);
+      results[index] = [id, { ...tag, ...info, capabilities: info?.capabilities,
+        details: { ...tag.details, ...info?.details } }];
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, rows.length) }, inspect));
@@ -59,37 +63,48 @@ function capabilities(caps) {
   return result;
 }
 
-export async function discoverLocalModels(provider, getJSON) {
+export async function discoverLocalModels(provider, getJSON, allowModel = () => true) {
   const root = provider.baseURL.replace(/\/v1$/, '');
+  const configured = new Map(provider.models?.map((model) => [model.id, model]));
+  const blocked = new Set();
+  const checkPrice = (id, row) => { if (!allowModel(row)) blocked.add(id); };
   let rows;
   if (provider.kind === 'ollama') {
-    rows = await ollamaModels(root, getJSON);
+    rows = await ollamaModels(root, getJSON, checkPrice);
   } else if (provider.kind === 'lmstudio') {
     const body = await getJSON(`${root}/api/v1/models`);
-    rows = catalog(body?.models, (row) => row.key);
+    rows = catalog(body?.models, (row) => row.key, checkPrice);
   } else if (provider.kind === 'local') {
     // OpenAI's model list has no standard locality or task fields. Only use
     // this adapter for explicitly trusted local OpenAI-compatible servers.
     const body = await getJSON(`${provider.baseURL}/models`);
-    rows = catalog(body?.data, (row) => row.id);
+    rows = catalog(body?.data, (row) => row.id, checkPrice);
   } else {
     throw new Error('未知的本地模型来源');
   }
   const models = [];
+  const mediaModels = [];
   const modelTypes = [];
+  const modelDetails = [];
   for (const [id, row] of rows) {
-    const types = classifyModel(row, { id });
+    const hints = { id, configured: configured.get(id) };
+    const types = classifyModel(row, hints);
     modelTypes.push({ id, ...types });
-    if (!isChatModel(row, types, { id })) continue;
+    modelDetails.push(modelDetail(row, id));
+    if (blocked.has(id)) continue;
     const caps = row.capabilities;
-    if (provider.kind === 'lmstudio' && row.type !== 'llm') continue;
-    if (provider.kind === 'ollama' && (!Array.isArray(caps) || !caps.includes('completion'))) continue;
+    if (provider.kind === 'ollama' && !Array.isArray(caps)) continue;
     const flags = provider.kind === 'ollama'
       ? { tools: caps.includes('tools'), vision: caps.includes('vision') } : capabilities(caps);
     if (types.inputs.includes('image')) flags.vision = true;
-    models.push({ id, capabilities: flags });
+    const model = { id, capabilities: flags };
+    const chat = provider.kind === 'local' || (provider.kind === 'ollama' ? caps.includes('completion') : row.type === 'llm');
+    if (chat && isChatModel(row, types, hints)) models.push(model);
+    const embedding = types.outputs.includes('embedding') &&
+      (provider.kind === 'ollama' ? caps.includes('embedding') : row.type === 'embedding');
+    if ((provider.kind === 'local' || embedding) && isMediaModel(types)) mediaModels.push(model);
   }
-  return { models, modelTypes };
+  return { models, mediaModels, modelTypes, modelDetails };
 }
 
 export async function listLocalModels(provider, getJSON) {

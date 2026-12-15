@@ -112,7 +112,14 @@ export function normalizeConfig(input, env = process.env) {
       }
       modelIDs.add(m.id);
       if (m.free !== undefined && typeof m.free !== 'boolean') bad(`服务商 ${p.id} 的模型 free 必须是布尔值`);
-      return { id: m.id, free: m.free ?? free, capabilities: { ...inherited, ...capabilities(m.capabilities) } };
+      const modalities = {};
+      for (const field of ['inputs', 'outputs']) {
+        if (m[field] === undefined) continue;
+        if (!Array.isArray(m[field]) || !m[field].length || m[field].some(v =>
+          !['text', 'image', 'video', 'audio', 'embedding', 'rerank'].includes(v))) bad(`模型 ${field} 无效`);
+        modalities[field] = [...new Set(m[field])];
+      }
+      return { id: m.id, free: m.free ?? free, capabilities: { ...inherited, ...capabilities(m.capabilities) }, ...modalities };
     });
     return {
       id: p.id,
