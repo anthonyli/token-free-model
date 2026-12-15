@@ -1,8 +1,8 @@
-# 在服务器上运行 TFM
+# 在服务器上运行 TF
 
 **从旧版升级**　请先备份原配置和数据卷。要继续使用原命名卷，请在 `.env` 里保留原 Compose 项目名，例如 `COMPOSE_PROJECT_NAME=tfm` 或 `COMPOSE_PROJECT_NAME=open-free-llm`。自定义项目名则保留原值。使用自定义配置时将原配置目录迁至 `.tfm/config`，同步将 `GATEWAY_CONFIG` 的容器路径改为 `/etc/tfm/gateway.json`。旧的宿主端口变量改为 `TFM_PORT`。重建后检查实际挂载的数据卷和额度记录。
 
-本工具主要供个人自用。向他人提供服务前，请查看[隐私政策](../PRIVACY.md)，核实上游授权范围，明确告知使用者数据去向、留存方式和联系渠道。镜像内的 `/app/` 目录包含 `LICENSE`、`PRIVACY.md` 和 `THIRD_PARTY_NOTICES`。
+TF 可以部署为个人网关，也可以供应用后端调用。多把产品 Key 仍共用上游预算和并发，自定义分组允许组外模型接手。部署前请查看[产品上线条件](../docs/server-plan.md#产品上线条件)和[隐私政策](../PRIVACY.md)，核实上游授权范围，明确告知使用者数据去向、留存方式和联系渠道。镜像内的 `/app/` 目录包含 `LICENSE`、`PRIVACY.md` 和 `THIRD_PARTY_NOTICES`。
 
 在服务器上准备好 Docker 和支持 `up --wait` 的 Docker Compose。首次部署用 `git clone https://github.com/anthonyli/token-free-model.git` 获取源码，进入 `token-free-model` 目录后执行以下命令。
 
@@ -20,7 +20,7 @@ sh deploy/up.sh
 
 自定义配置放在宿主机 `.tfm/config/gateway.json`，在 `.env` 设置 `GATEWAY_CONFIG=/etc/tfm/gateway.json`。它会替换默认预设。配置目录只读挂载，确保容器的 node 用户可以读取 JSON，密钥通过 `apiKeyEnv` 引用。请保留默认 `pluginDir` 和 `quotaFile`，让服务使用持久卷。容器内的本地地址指向容器自身。
 
-若服务器上已有监听回环地址的 Ollama、LM Studio 或本地推理服务，建议直接在同一主机用 Node.js 22.15+ 运行。准备好 `.env` 中的网关密钥和所需来源，执行 `node --env-file=.env bin/server.js`。无需安装 npm 依赖。模型用 `auto-local` 可限制在本机，`auto` 允许本机不可用时转到已启用的云端。
+若服务器上已有监听回环地址的 Ollama、LM Studio 或本地推理服务，建议直接在同一主机用 Node.js 22.15+ 运行。准备好 `.tfm/.env` 中的网关密钥和所需来源，执行 `node bin/server.js`。无需安装 npm 依赖。模型用 `auto-local` 可限制在本机，`auto` 允许本机不可用时转到已启用的云端。
 
 多用户服务器、端口转发和反向代理环境请显式配置 `GATEWAY_LOCAL_NO_KEY=0` 与 `GATEWAY_API_KEY`。本机免密允许同机所有进程访问，无法识别所有经过本机代理的远程请求。Docker 镜像监听容器内所有网卡，始终需要有效的网关密钥。
 
