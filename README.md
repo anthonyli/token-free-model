@@ -25,7 +25,7 @@
 
 ## macOS 桌面端
 
-1. 安装 **Node.js 22.15+**。桌面端也可使用 Bun 1.4.5+。
+1. 确认系统为 **macOS 13.0 Ventura 或更高版本**，安装 **Node.js 22.15+** 或 Bun 1.4.5+。
 2. 在 [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) 查找适合这台 Mac 的 `.dmg`。Apple 芯片选 `arm64`，Intel 芯片选 `amd64`。打开磁盘映像，把 TF 拖入「应用程序」后启动。若暂无匹配的安装包，可按[桌面端指南](docs/desktop.md)从源码构建。
 3. 在「免费渠道」选择服务商。以 OpenRouter 为例，点「填入 Key」，粘贴密钥后选「保存并启用」，再到「模型目录」查看可用模型。要在额度用尽时自动切换，请启用至少两个能处理同类任务、额度独立的来源。
 4. 保持 TF 运行，在「应用接入」复制本机 API 地址，粘贴到兼容 OpenAI 的客户端，把模型名设为 `auto`。也可以[将 TF 导入 Magpie](docs/desktop.md#添加到-magpie) 或[通过 CC Switch 接入 WorkBuddy 等应用](docs/desktop.md#接入-cc-switch)。

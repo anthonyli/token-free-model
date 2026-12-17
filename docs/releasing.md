@@ -77,6 +77,8 @@ test "$(gh release view "$tag" --json isDraft,name,assets --jq 'select(.isDraft 
   gh release upload "$tag" --clobber "$dir"/TFM-macos-{arm64,amd64}.json "$dir/SHA256SUMS"
 ```
 
+Apple 芯片和 Intel 两种安装包的最低系统版本均为 macOS 13.0。验包时核对 Info.plist 和可执行文件的最低版本。发布时用 GitHub 附件标签区分芯片、系统要求和文件用途，保留原始文件名和下载地址。
+
 在 GitHub 复核附件，按发布模板补上本版中英文变化、关联 PR、升级注意事项和验证环境。将标题改成 `TF vX.Y.Z`，确认后点 **Publish release**。客户端会跳过草稿和预发布，只读取与当前架构匹配、构建号更新且签名有效的正式版。
 
 | 每版附件 | 用途 |

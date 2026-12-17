@@ -281,10 +281,16 @@
       </div>
     </div>
     <h2>软件更新</h2>
-    <button class="panel pair" id="autoDownload" role="switch" aria-checked="true" aria-label="自动下载更新" aria-describedby="updateHint" disabled>
-      <span>自动下载更新<small class="secondary" id="updateHint"></small></span>
-      <i aria-hidden="true"></i>
-    </button>
+    <div class="panel">
+      <div class="pair" id="versionRow">
+        <div>当前版本 <strong id="currentVersion">—</strong><small class="secondary" id="checkHint" role="status"></small></div>
+        <button class="button" id="checkUpdates" aria-describedby="checkHint" disabled>检查更新</button>
+      </div>
+      <button class="pair" id="autoDownload" role="switch" aria-checked="true" aria-label="自动下载更新" aria-describedby="updateHint" disabled>
+        <span>自动下载更新<small class="secondary" id="updateHint"></small></span>
+        <i aria-hidden="true"></i>
+      </button>
+    </div>
   </section>
   <section id="requestsPage" hidden>
     <div class="filters" id="requestRange" role="group" aria-label="按请求发起时间筛选">

@@ -20,9 +20,12 @@ import (
 
 const (
 	onlineReleases = "https://api.github.com/repos/anthonyli/token-free-model/releases"
+	onlineLatest   = "https://github.com/anthonyli/token-free-model/releases/latest/download/"
 	onlineAssets   = "https://github.com/anthonyli/token-free-model/releases/download/"
 	onlineManifest = "TFM-macos-" + runtime.GOARCH + ".json"
 )
+
+var errReleaseLimit = errors.New("GitHub 发布列表请求已达上限。")
 
 var onlineTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
@@ -45,6 +48,9 @@ func onlineGet(ctx context.Context, client *http.Client, url string) (*http.Resp
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
+		if res.StatusCode == http.StatusTooManyRequests || (res.StatusCode == http.StatusForbidden && res.Header.Get("X-RateLimit-Remaining") == "0") {
+			return nil, errReleaseLimit
+		}
 		return nil, fmt.Errorf("获取更新失败，GitHub 返回 HTTP %d。", res.StatusCode)
 	}
 	return res, nil
@@ -94,6 +100,9 @@ func latestOnline(ctx context.Context, client *http.Client, key ed25519.PublicKe
 		var releases []onlineRelease
 		url := fmt.Sprintf("%s?per_page=30&page=%d", onlineReleases, page)
 		if err := onlineJSON(ctx, client, url, 4<<20, &releases); err != nil {
+			if page == 1 && errors.Is(err, errReleaseLimit) {
+				return signedOnline(ctx, client, key, current, "", onlineLatest+onlineManifest)
+			}
 			return nil, err
 		}
 		if releases == nil {
@@ -103,29 +112,34 @@ func latestOnline(ctx context.Context, client *http.Client, key ed25519.PublicKe
 			if !r.compatible() {
 				continue
 			}
-			// Construct both URLs locally. Only the signed payload describes the archive.
-			var envelope struct{ Payload, Signature string }
-			if err := onlineJSON(ctx, client, onlineAssets+r.Tag+"/"+onlineManifest, 16<<10, &envelope); err != nil {
-				return nil, err
-			}
-			payload := []byte(envelope.Payload)
-			sig, err := base64.StdEncoding.DecodeString(envelope.Signature)
-			if err != nil || !ed25519.Verify(key, payload, sig) {
-				return nil, errors.New("在线更新清单签名无效。")
-			}
-			var m updateManifest
-			if json.Unmarshal(payload, &m) != nil || !m.valid() || "v"+m.Version != r.Tag {
-				return nil, errors.New("在线更新清单与当前平台或发布版本不符。")
-			}
-			if m.Build <= current {
-				return nil, nil
-			}
-			return &m, nil
+			return signedOnline(ctx, client, key, current, r.Tag, onlineAssets+r.Tag+"/"+onlineManifest)
 		}
 		if len(releases) < 30 {
 			return nil, nil
 		}
 	}
+}
+
+// A rate-limited release list can still use GitHub's stable download link.
+// Only the signed, platform-specific payload can select an archive.
+func signedOnline(ctx context.Context, client *http.Client, key ed25519.PublicKey, current int64, tag, address string) (*updateManifest, error) {
+	var envelope struct{ Payload, Signature string }
+	if err := onlineJSON(ctx, client, address, 16<<10, &envelope); err != nil {
+		return nil, err
+	}
+	payload := []byte(envelope.Payload)
+	sig, err := base64.StdEncoding.DecodeString(envelope.Signature)
+	if err != nil || !ed25519.Verify(key, payload, sig) {
+		return nil, errors.New("在线更新清单签名无效。")
+	}
+	var m updateManifest
+	if json.Unmarshal(payload, &m) != nil || !m.valid() || (tag != "" && "v"+m.Version != tag) {
+		return nil, errors.New("在线更新清单与当前平台或发布版本不符。")
+	}
+	if m.Build <= current {
+		return nil, nil
+	}
+	return &m, nil
 }
 
 func downloadOnline(ctx context.Context, client *http.Client, m updateManifest, dir string, progress func(int)) (string, error) {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { SessionRoutes } from './affinity.js';
+import { repeatedOpenCodeShell } from './cc-switch.js';
 import { RouteOutcome, reportedUsage } from './route-outcome.js';
 import { normalizeConfig } from './config.js';
 import { loadWorkspace } from './workspace.js';
@@ -744,7 +745,7 @@ export class Gateway {
     return until - now;
   }
 
-  async request(protocol, input, { signal, sessionId, clientId: caller, allowedGroups, productId, ccSwitch = false, onAttempt, onUsage } = {}) {
+  async request(protocol, input, { signal, sessionId, clientId: caller, allowedGroups, productId, ccSwitch = false, openCode = false, onAttempt, onUsage } = {}) {
     if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
     const { product, clientId } = this.#identity(productId, caller);
     if (product?.groups) allowedGroups = product.groups;
@@ -871,6 +872,12 @@ export class Gateway {
         const provider = current.provider;
         if (exhausted.has(provider.quotaGroup)) continue;
         if (current !== entry && !this.#selection(body, type, product).entries.includes(current)) continue;
+        if (ccSwitch && protocol === 'chat' && provider.kind === 'openrouter' &&
+            (requestedModel === 'tf-ccswitch-opencode' || openCode) && repeatedOpenCodeShell(body)) {
+          throw new GatewayError('TF 已停止本轮请求。OpenCode 连续 3 次执行相同的 Shell 命令且结果相同。请发送新消息说明下一步，或换个模型。', {
+            status: 400, code: 'repeated_shell_call',
+          });
+        }
         const moss = provider.kind === 'curated' && provider.id === 'moss';
         const speechGrant = type === 'audio' && speechGrantRequest(provider, { ...body, model: current.id });
         const visualRequest = moss && mossRequest({ ...body, model: current.id });

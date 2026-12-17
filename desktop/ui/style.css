@@ -210,6 +210,8 @@ input:where(:not([type=checkbox],.search input,.groupIdField input)):focus,
 #ccForm .check{margin-top:16px}
 #ccSummary,#ccHint,#ccMode,#ccError{overflow-wrap:anywhere}
 #localMode{min-height:26px}
+#versionRow{flex-wrap:nowrap;overflow-wrap:anywhere}
+#checkUpdates{flex:none}
 #autoDownload{width:100%;text-align:left;white-space:normal;flex-wrap:nowrap}
 #autoDownload span{color:var(--text)}
 [role=switch] i{flex:none;width:27px;height:16px;padding:2px;border-radius:12px;background:var(--muted)}

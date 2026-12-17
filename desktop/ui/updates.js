@@ -1,5 +1,6 @@
 'use strict';
 const updateButton=$('update'), autoDownload=$('autoDownload');
+const checkUpdates=$('checkUpdates');
 const updateIcon=updateButton.querySelector('use');
 let updateState, failedUpdate, installing=false, changingDownload=false, latestUpdatePoll=0;
 
@@ -26,7 +27,21 @@ function renderUpdate() {
   }
   motion.text(updateButton.lastElementChild,label);
 
-  autoDownload.disabled=pending || changingDownload;
+  const {currentVersion,onlineVersion,onlineCheck}=updateState;
+  const checking=onlineCheck==='checking';
+  const unavailable=onlineCheck==='unavailable';
+  motion.text($('currentVersion'),currentVersion?'TF v'+currentVersion:'开发版');
+  const checkHint={
+    checking:'正在检查 GitHub 正式版…',
+    checked:onlineVersion?'GitHub 有新版本 v'+onlineVersion:'GitHub 暂无可用更新',
+    failed:'未能完成 GitHub 更新检查，请重试。',
+    offline:'已关闭 GitHub 检查，仅检查本机更新。',
+    unavailable:'请使用打包后的 TF 检查更新。',
+  }[onlineCheck];
+  motion.text($('checkHint'),checkHint || '从 GitHub 检查正式版');
+  checkUpdates.disabled=pending || checking || unavailable || onlineCheck==='offline';
+  checkUpdates.setAttribute('aria-busy',String(checking));
+  autoDownload.disabled=unavailable || pending || changingDownload;
   autoDownload.setAttribute('aria-busy',String(changingDownload));
   autoDownload.setAttribute('aria-checked',String(updateState.autoDownload));
   let hint=updateState.autoDownload?'后台下载，点击「更新并重启」后安装。':'点击「更新并重启」后才会下载并安装。';
@@ -44,7 +59,9 @@ async function pollUpdates() {
   } catch {
     if (seq!==latestUpdatePoll) return;
     updateButton.hidden=true;
-    updateButton.disabled=autoDownload.disabled=true;
+    updateButton.disabled=autoDownload.disabled=checkUpdates.disabled=true;
+    checkUpdates.removeAttribute('aria-busy');
+    motion.text($('checkHint'),'暂时无法获取更新状态，正在重试…');
     updateButton.removeAttribute('aria-busy');
     autoDownload.removeAttribute('aria-busy');
     motion.text($('updateHint'),'暂时无法获取更新状态，正在重试…');
@@ -61,6 +78,12 @@ updateButton.onclick=async()=>{
     notify(error?.message || (typeof error==='string' && error) || '更新失败，请重试');
     await pollUpdates();
   }
+};
+checkUpdates.onclick=async()=>{
+  checkUpdates.disabled=true;
+  try { await call('CheckForUpdates'); }
+  catch { notify('无法检查 GitHub 更新，请重试'); }
+  finally { await pollUpdates(); }
 };
 autoDownload.onclick=async()=>{
   changingDownload=true;

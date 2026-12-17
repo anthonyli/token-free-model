@@ -15,9 +15,21 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 type onlineTestTransport map[string]string
+
+type limitedReleaseList struct{ onlineTestTransport }
+
+func (r limitedReleaseList) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Hostname() == "api.github.com" {
+		h := make(http.Header)
+		h.Set("X-RateLimit-Remaining", "0")
+		return &http.Response{Request: req, StatusCode: 403, Header: h, Body: http.NoBody}, nil
+	}
+	return r.onlineTestTransport.RoundTrip(req)
+}
 
 func (routes onlineTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	body, ok := routes[req.URL.String()]
@@ -35,6 +47,60 @@ func onlineFixture(body string) updateManifest {
 		Product: appName, Platform: "darwin", Arch: runtime.GOARCH, Version: "1.2.3",
 		Build: 42, Bytes: int64(len(body)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body))),
 		CDHash: strings.Repeat("a", 40),
+	}
+}
+
+func TestManualUpdateCheck(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	u := &desktopUpdater{ctx: ctx, current: 41, percent: -1}
+	g := &Gateway{updates: u}
+	if g.CheckForUpdates() == nil || g.UpdateStatus().OnlineCheck != "offline" {
+		t.Fatal("offline mode must block manual checks")
+	}
+	u.check = make(chan struct{}, 1)
+	for range 3 {
+		if err := g.CheckForUpdates(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(u.check) != 1 || g.UpdateStatus().OnlineCheck != "checking" {
+		t.Fatal("checks must coalesce")
+	}
+	private := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	m := onlineFixture("test")
+	payload, _ := json.Marshal(m)
+	envelope, _ := json.Marshal(map[string]any{"payload": string(payload), "signature": ed25519.Sign(private, payload)})
+	list := onlineReleases + "?per_page=30&page=1"
+	routes := onlineTestTransport{
+		list: fmt.Sprintf(`[{"tag_name":"v1.2.3","assets":[{"name":%q},{"name":%q}]}]`, onlineManifest, onlineArchive(m.Version)),
+		onlineAssets + "v1.2.3/" + onlineManifest: string(envelope),
+	}
+	go u.watchOnline(&http.Client{Transport: routes}, private.Public().(ed25519.PublicKey))
+	wait := func(want string) updateStatus {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if s := g.UpdateStatus(); s.OnlineCheck == want {
+				return s
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatalf("expected %s, got %+v", want, g.UpdateStatus())
+		return updateStatus{}
+	}
+	if s := wait("checked"); s.OnlineVersion != m.Version || !s.Available || s.AutoDownload {
+		t.Fatalf("expected a verified update without downloading: %+v", s)
+	}
+	delete(routes, list)
+	_ = g.CheckForUpdates()
+	if s := wait("failed"); !s.Available || s.OnlineVersion != m.Version {
+		t.Fatal("a failed refresh must preserve the verified update")
+	}
+	routes[list] = "[]"
+	_ = g.CheckForUpdates()
+	if s := wait("checked"); s.Available || s.OnlineVersion != "" {
+		t.Fatal("no compatible release expected")
 	}
 }
 
@@ -87,6 +153,20 @@ func TestLatestOnline(t *testing.T) {
 	delete(routes, manifest)
 	if got, err := check(1); err == nil || got != nil {
 		t.Error("missing manifest was treated as a successful check")
+	}
+	client.Transport = limitedReleaseList{routes}
+	routes[onlineLatest+onlineManifest] = sign(m)
+	if got, err := check(41); err != nil || got == nil || *got != m {
+		t.Fatalf("stable download after API rate limit: %v %v", got, err)
+	}
+	if got, err := check(42); err != nil || got != nil {
+		t.Fatal("fallback must not offer the current build")
+	}
+	for _, invalid := range []string{sign(wrongArch), strings.Replace(sign(m), "1.2.3", "1.2.4", 1)} {
+		routes[onlineLatest+onlineManifest] = invalid
+		if got, err := check(1); err == nil || got != nil {
+			t.Fatal("accepted invalid fallback manifest")
+		}
 	}
 }
 

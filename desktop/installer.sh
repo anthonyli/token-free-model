@@ -20,6 +20,9 @@ check_app() {
   plist="$app/Contents/Info.plist"
   test "$(plutil -extract CFBundleExecutable raw -o - "$plist")" = "$name"
   test "$(plutil -extract CFBundleShortVersionString raw -o - "$plist")" = "$version"
+  # Keep the published system requirement in sync with the actual Go binary.
+  test "$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")" = 13.0
+  test "$(otool -l "$app/Contents/MacOS/$name" | awk '$1 == "minos" {print $2}')" = 13.0
   build=$(plutil -extract CFBundleVersion raw -o - "$plist")
 }
 

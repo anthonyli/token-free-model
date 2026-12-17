@@ -172,6 +172,8 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
         // Public format hint only. It never authorizes a request or
         // changes the rules for forwarded traffic and restricted keys.
         ccSwitch: local && token === 'tf-cc',
+        // Single-model imports have no app alias. This is only a client hint.
+        openCode: /^opencode\//i.test(request.headers['user-agent'] ?? ''),
         signal: controller.signal,
         sessionId: request.headers['x-tfm-session-id'],
         clientId,

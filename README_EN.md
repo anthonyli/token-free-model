@@ -25,7 +25,7 @@ The desktop app currently supports macOS only. You can use the CLI, SDK, or HTTP
 
 ## macOS app
 
-1. Install **Node.js 22.15+**. The desktop app also supports Bun 1.4.5+.
+1. On **macOS 13.0 Ventura or later**, install **Node.js 22.15+** or Bun 1.4.5+.
 2. Check [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) for a `.dmg` matching your Mac. Choose `arm64` for Apple silicon or `amd64` for Intel. Open the disk image, drag TF into Applications, and launch it. If there's no matching installer, follow the [desktop guide](docs/desktop.md) to build from source.
 3. Choose a provider under **免费渠道** (Free Providers). For example, find OpenRouter, click **填入 Key** (Enter Key), paste your key, and select **保存并启用** (Save and Enable). Check **模型目录** (Model Catalog) for available models. For automatic failover when a quota runs out, enable at least two providers that support the same task and have separate quotas.
 4. Keep TF running. Under **应用接入** (App Connections), copy the local API address, paste it into an OpenAI-compatible client, and set the model to `auto`. You can also [import TF into Magpie](docs/desktop.md#添加到-magpie) or [connect WorkBuddy and other apps through CC Switch](docs/desktop.md#接入-cc-switch).

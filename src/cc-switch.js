@@ -31,3 +31,27 @@ const additive = new Set([
 export const ccSwitchApps = catalog.filter(([, name]) => name)
   .map(([id, name, format = 'openai_chat']) => ({ id, name, format, additive: additive.has(id) }));
 export const ccSwitchOrder = catalog.map(([id]) => id);
+
+// OpenCode sends a separate Chat request after each tool result. Only inspect
+// completed, single-command turns in this request. Never retain command text.
+export function repeatedOpenCodeShell({ messages, tools, tool_choice }) {
+  const repeats = 3;
+  if (tool_choice === 'none' || !tools?.length || messages.length < repeats * 2) return false;
+  let previous;
+  for (let i = 0; i < repeats; i++) {
+    const result = messages.at(-1 - i * 2), assistant = messages.at(-2 - i * 2);
+    if (result.role !== 'tool' || assistant.role !== 'assistant' || assistant.tool_calls?.length !== 1) return false;
+    const [call] = assistant.tool_calls;
+    const { name, arguments: raw } = call.function;
+    if ((name !== 'bash' && name !== 'shell') || call.id !== result.tool_call_id) return false;
+    if (!previous && !tools.some(t => t.function.name === name)) return false;
+    let args;
+    try { args = JSON.parse(raw); } catch { return false; }
+    if (typeof args?.command !== 'string' || !args.command.trim()) return false;
+    // Call IDs and human-readable descriptions change even for identical commands.
+    const signature = JSON.stringify([name, args.command, args.workdir, args.timeout, result.content]);
+    if (previous && previous !== signature) return false;
+    previous = signature;
+  }
+  return true;
+}

@@ -13,7 +13,7 @@ const catalog=bundledPlugins();
 
 function mockGateway({plugins=[],apps=[],directory}={}) {
   window.discoveryRequests=0;
-  window.updateStatus={available:true,autoDownload:true,percent:-1,source:'本机',version:'1.0'};
+  window.updateStatus={available:true,autoDownload:true,percent:-1,source:'本机',version:'1.0',currentVersion:'0.0.3',onlineCheck:'checked'};
   const models=Array.from({length:1500},(_,i)=>'qwen/'+(i%2?'chat':'vision')+'-'+i);
   const source={provider:'openrouter',enabledModels:models,modelTypes:models.map((id,i)=>({
     id,inputs:['image','text'],outputs:[i%2?'text':'image']
@@ -35,6 +35,7 @@ function mockGateway({plugins=[],apps=[],directory}={}) {
       case 'Gateway.OpenOffer':window.lastOffer=data;return;
       case 'Gateway.SetTheme':window.lastTheme=data;return;
       case 'Gateway.UpdateStatus':return structuredClone(window.updateStatus);
+      case 'Gateway.CheckForUpdates':window.updateStatus.onlineCheck='checking';return;
       case 'Gateway.InstallUpdate':throw Error('更新包校验失败');
       case 'Gateway.ProviderSettings':return {providers:{openrouter:{managed:true}}};
       case 'Gateway.Snapshot':return structuredClone(window.snapshot);
@@ -249,6 +250,19 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     await click('#gatewayConnect');
     assert.equal(await page.isVisible('#connectPage'),true);
     assert.equal(await page.getAttribute('#state','aria-expanded'),'false');
+    assert.equal(await page.textContent('#currentVersion'),'TF v0.0.3');
+    assert.match(await page.textContent('#checkHint'),/暂无可用更新/);
+    await click('#checkUpdates');
+    await page.waitForSelector('#checkUpdates:disabled');
+    assert.match(await page.textContent('#checkHint'),/正在检查/);
+    await status({onlineCheck:'failed'});
+    assert.equal(await page.isEnabled('#checkUpdates'),true);
+    assert.match(await page.textContent('#checkHint'),/重试/);
+    await status({onlineCheck:'offline'});
+    assert.equal(await page.isDisabled('#checkUpdates'),true);
+    await status({onlineCheck:'checked',onlineVersion:'0.0.4'});
+    assert.match(await page.textContent('#checkHint'),/GitHub.*v0\.0\.4/);
+    assert.equal(await page.textContent('#currentVersion'),'TF v0.0.3');
     await check();
     if(width>720) {
       await page.evaluate(()=>{

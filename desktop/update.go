@@ -50,13 +50,16 @@ func (m updateManifest) valid() bool {
 }
 
 type updateStatus struct {
-	Available    bool   `json:"available"`
-	Version      string `json:"version"`
-	Source       string `json:"source"`
-	Preparing    bool   `json:"preparing"`
-	Percent      int    `json:"percent"`
-	Busy         bool   `json:"busy"`
-	AutoDownload bool   `json:"autoDownload"`
+	CurrentVersion string `json:"currentVersion"`
+	OnlineCheck    string `json:"onlineCheck"`
+	OnlineVersion  string `json:"onlineVersion"`
+	Available      bool   `json:"available"`
+	Version        string `json:"version"`
+	Source         string `json:"source"`
+	Preparing      bool   `json:"preparing"`
+	Percent        int    `json:"percent"`
+	Busy           bool   `json:"busy"`
+	AutoDownload   bool   `json:"autoDownload"`
 }
 
 type desktopUpdater struct {
@@ -65,8 +68,10 @@ type desktopUpdater struct {
 	dir, installed string
 	original       os.FileInfo
 	client         *http.Client
+	check          chan struct{}
 
 	mu              sync.Mutex
+	checkState      string
 	local, online   *updateManifest
 	auto, preparing bool
 	percent         int
@@ -101,7 +106,11 @@ func newUpdater(ctx context.Context) *desktopUpdater {
 	// its absence to decide whether to keep their original configuration.
 	dir := filepath.Join(home, "me.sangmu.token-free-model", "updates", runtime.GOARCH)
 	_, err = os.Lstat(filepath.Join(dir, "manual"))
-	return &desktopUpdater{ctx: ctx, current: build, dir: dir, installed: app, original: info, auto: os.IsNotExist(err), percent: -1}
+	u := &desktopUpdater{ctx: ctx, current: build, dir: dir, installed: app, original: info, auto: os.IsNotExist(err), percent: -1}
+	if os.Getenv("TFM_UPDATES_OFFLINE") != "1" {
+		u.check = make(chan struct{}, 1)
+	}
+	return u
 }
 
 // Keep the updater independent of provider credentials, cookies and gateway settings.
@@ -145,29 +154,59 @@ func (u *desktopUpdater) readLocal() *updateManifest {
 	return &m
 }
 
+// The startup check, timer and button share a worker. A slow check never
+// blocks the UI or queues more work behind an in-flight request.
+func (u *desktopUpdater) requestCheck() error {
+	if u == nil || u.check == nil {
+		return errors.New("当前无法检查 GitHub 更新")
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.checkState != "checking" && !u.preparing && u.ctx.Err() == nil {
+		u.checkState = "checking"
+		u.check <- struct{}{}
+	}
+	return nil
+}
+
+func (g *Gateway) CheckForUpdates() error {
+	return g.updates.requestCheck()
+}
+
+func (u *desktopUpdater) watchOnline(client *http.Client, key ed25519.PublicKey) {
+	tick := time.NewTicker(30 * time.Minute)
+	defer tick.Stop()
+	_ = u.requestCheck()
+	for {
+		select {
+		case <-u.ctx.Done():
+			return
+		case <-tick.C:
+			_ = u.requestCheck()
+		case <-u.check:
+			m, err := latestOnline(u.ctx, client, key, u.current)
+			u.mu.Lock()
+			if err != nil {
+				// Keep the last verified update usable during an outage.
+				u.checkState = "failed"
+			} else {
+				u.checkState = "checked"
+				u.client, u.online, u.failed = client, m, ""
+				u.reconcile()
+			}
+			u.mu.Unlock()
+		}
+	}
+}
+
 func (u *desktopUpdater) watch() {
 	// The local check must not wait for a slow or unavailable GitHub connection.
 	var online sync.WaitGroup
-	if os.Getenv("TFM_UPDATES_OFFLINE") != "1" {
+	if u.check != nil {
 		online.Go(func() {
 			client := updateClient(u.ctx)
 			key, _ := base64.RawURLEncoding.DecodeString(strings.TrimSpace(updatePublicKey))
-			tick := time.NewTicker(30 * time.Minute)
-			defer tick.Stop()
-			for u.ctx.Err() == nil {
-				m, err := latestOnline(u.ctx, client, ed25519.PublicKey(key), u.current)
-				if err == nil {
-					u.mu.Lock()
-					u.client, u.online, u.failed = client, m, ""
-					u.reconcile()
-					u.mu.Unlock()
-				}
-				select {
-				case <-tick.C:
-				case <-u.ctx.Done():
-					return
-				}
-			}
+			u.watchOnline(client, ed25519.PublicKey(key))
 		})
 	}
 	defer online.Wait()
@@ -234,7 +273,10 @@ func (u *desktopUpdater) reconcile() {
 }
 
 func (g *Gateway) UpdateStatus() updateStatus {
-	s := updateStatus{Percent: -1, AutoDownload: true}
+	s := updateStatus{Percent: -1, AutoDownload: true, OnlineCheck: "unavailable"}
+	if desktopBuild != "" {
+		s.CurrentVersion = mygo.App.Version()
+	}
 	u := g.updates
 	if u == nil {
 		return s
@@ -243,6 +285,13 @@ func (g *Gateway) UpdateStatus() updateStatus {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	s.AutoDownload, s.Preparing, s.Percent = u.auto, u.preparing, u.percent
+	s.OnlineCheck = u.checkState
+	if u.check == nil {
+		s.OnlineCheck = "offline"
+	}
+	if u.online != nil {
+		s.OnlineVersion = u.online.Version
+	}
 	if m := u.target(); m != nil {
 		s.Available, s.Version, s.Source = true, m.Version, "本机"
 		if m == u.online {

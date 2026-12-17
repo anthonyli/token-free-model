@@ -28,7 +28,14 @@ case "$1" in
     ;;
   macos)
     base="dist/installers/$version/TFM-$version-macos-$2"
-    gh release upload "$tag" --clobber "$base.dmg" "$base.zip"
+    case "$2" in
+      arm64) chip="Apple 芯片 M 系列 (arm64)" ;;
+      amd64) chip="Intel Mac (amd64)" ;;
+      *) exit 1 ;;
+    esac
+    # Display labels distinguish the chips without changing update URLs or hashes.
+    label="TF $tag · $chip · macOS 13.0+"
+    gh release upload "$tag" --clobber "$base.dmg#$label · 安装包.dmg" "$base.zip#$label · 自动更新.zip"
     ;;
   finish)
     # Re-read the actual draft, then lock the title before local signing.
