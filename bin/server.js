@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createInterface } from 'node:readline';
 import { initCLI, showModels, showStatus, useSystemProxy, visibleSources } from '../src/cli.js';
+import { createRequestHistory } from '../src/request-history.js';
 import { startGatewayServer } from '../src/server.js';
 import { ccSwitchApps, ccSwitchOrder } from '../src/cc-switch.js';
 import { readCCSwitchRoutes, saveCCSwitchRoute, saveDesktopGroups, saveDesktopKilo } from '../src/desktop-settings.js';
@@ -67,11 +68,18 @@ async function main() {
   if (list) return showModels(config, env, catalog);
 
   let report;
+  // Coalesce simultaneous history changes into one desktop snapshot.
+  let scheduledReport;
+  function requestChanged() {
+    scheduledReport ??= setImmediate(() => report?.());
+  }
+  const history = desktop ? createRequestHistory(dir, requestChanged) : undefined;
   const running = await startGatewayServer(config, {
-    desktop, env,
+    desktop, env, onRequest: history?.track,
     onEvent(event) {
-      if (desktop) report?.(event);
-      else if (env.GATEWAY_LOG_REQUESTS === '1') print(event);
+      if (!desktop) {
+        if (env.GATEWAY_LOG_REQUESTS === '1') print(event);
+      } else if (event.type === 'refreshed') report?.(event);
     },
   });
   const { server, gateway, baseURL, canToggleLocalNoKey } = running;
@@ -87,6 +95,7 @@ async function main() {
     input?.close();
     process.stdin.pause();
     await running.shutdown();
+    history?.close();
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
@@ -95,7 +104,6 @@ async function main() {
     const freeKeys = !path && freeKeyController(gateway, dir, loadProviderChange);
     const kiloSource = path ? 'config' : env.KILO_FREE ? (process.env.KILO_FREE ? 'process' : 'env') : '';
     const canToggleKilo = !kiloSource;
-    let lastEvent;
     let refreshedAt = Date.now();
     const retries = new Map();
     let pending = 0;
@@ -136,15 +144,17 @@ async function main() {
       response.once('close', () => { if (--pending === 0) report(); });
     });
     report = (event) => {
+      if (scheduledReport) clearImmediate(scheduledReport);
+      scheduledReport = undefined;
       if (stopping) return;
       if (event?.type === 'refreshed') {
         if (event.provider) retries.set(event.provider, (retries.get(event.provider) ?? 0) + 1);
         else refreshedAt = Date.now();
-      } else if (event) lastEvent = { type: event.type, provider: event.provider, model: event.model, at: Date.now() };
+      }
       const sources = visibleSources(gateway).map(source => ({
         ...source, ...(!path && freeKeys.details(source.provider)), retryCount: retries.get(source.provider) ?? 0,
       }));
-      print({ status: 'ready', baseURL, sources, lastEvent, refreshedAt, canToggleKilo, kiloSource,
+      print({ status: 'ready', baseURL, sources, ...history.snapshot(), refreshedAt, canToggleKilo, kiloSource,
         syncingProviders: [...gateway.refreshing.keys()].filter(Boolean),
         groups: gateway.config.groups, builtinGroups: gateway.builtinGroups(), groupsReadOnly: !!path,
         ccSwitchApps, ccSwitchOrder, ccSwitchRoutes: gateway.ccSwitchRoutes,
@@ -154,6 +164,25 @@ async function main() {
     timer = setInterval(report, 15_000);
     input = createInterface({ input: process.stdin, terminal: false });
     input.on('line', (line) => {
+      const query = /^history:(\d{1,20}):(\d{1,16}):(\d{1,16}):(\d{1,10})$/.exec(line);
+      if (!stopping && query) {
+        const [, requestID, from, until, page] = query;
+        try {
+          return print({ status:'history-result', requestID, result:history.query(+from, +until, +page) });
+        } catch {
+          return print({ status:'history-error', requestID, message:'无法读取请求记录，请检查本机文件和时间范围。' });
+        }
+      }
+      const clear = /^requests:(\d{1,20}):clear$/.exec(line);
+      if (!stopping && clear) {
+        const requestID = clear[1];
+        try { history.clear(); }
+        catch {
+          return print({ status: 'requests-error', requestID, message: '未能清空本机请求记录，请检查文件权限和磁盘空间。' });
+        }
+        report();
+        return print({ status: 'requests-saved', requestID });
+      }
       const key = /^freekey:(\d{1,20}):(.*)$/.exec(line);
       if (!stopping && key) {
         const [, requestID, command] = key;

@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/version"
 	"io"
 	"io/fs"
@@ -92,7 +93,7 @@ type Gateway struct {
 	updateReady     chan bool
 	settingsSeq     uint64
 	pendingSettings *settingsRequest
-	pendingPlugins  map[string]chan pluginReply
+	pendingCalls    map[string]chan gatewayReply
 	settingsMu      sync.Mutex
 	stop            context.CancelFunc
 	restarting      bool
@@ -143,6 +144,21 @@ func (g *Gateway) Snapshot() map[string]any {
 		return state
 	}
 	return g.last // Read-only. Every update replaces the entire map.
+}
+
+func (g *Gateway) RequestHistory(from, until int64, page int) (any, error) {
+	if from < 0 || until <= from || until > 8640000000000000 || page < 1 || page > 999999999 {
+		return nil, errors.New("请求记录的时间范围或页码无效")
+	}
+	return g.gatewayCall("history", fmt.Sprintf("%d:%d:%d", from, until, page), 10*time.Second)
+}
+
+func (g *Gateway) ClearRequests() error {
+	if !g.settingsMu.TryLock() {
+		return errors.New("正在保存设置，请稍后重试")
+	}
+	defer g.settingsMu.Unlock()
+	return g.sendSettings("requests", "clear")
 }
 
 func (g *Gateway) Refresh() error {
@@ -365,16 +381,16 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 			continue
 		}
 		switch state["status"] {
-		case "plugin-result", "plugin-error":
+		case "plugin-result", "plugin-error", "history-result", "history-error":
 			id, _ := state["requestID"].(string)
-			reply := pluginReply{result: state["result"]}
-			if state["status"] == "plugin-error" {
+			reply := gatewayReply{result: state["result"]}
+			if state["status"] == "plugin-error" || state["status"] == "history-error" {
 				message, _ := state["message"].(string)
 				reply.err = errors.New(cmp.Or(message, "插件操作失败"))
 			}
-			g.finishPlugin(id, reply)
+			g.finishCall(id, reply)
 		case "groups-saved", "groups-error", "provider-saved", "provider-error", "kilo-saved", "kilo-error",
-			"ccswitch-saved", "ccswitch-error", "freekey-saved", "freekey-error":
+			"ccswitch-saved", "ccswitch-error", "freekey-saved", "freekey-error", "requests-saved", "requests-error":
 			kind, result, _ := strings.Cut(state["status"].(string), "-")
 			id, _ := state["requestID"].(string)
 			var err error
@@ -402,10 +418,10 @@ func (g *Gateway) run(cmd *exec.Cmd) error {
 	}
 	g.mu.Lock()
 	g.stdin = nil
-	for _, reply := range g.pendingPlugins {
+	for _, reply := range g.pendingCalls {
 		close(reply)
 	}
-	g.pendingPlugins = nil
+	g.pendingCalls = nil
 	if g.pendingSettings != nil {
 		close(g.pendingSettings.reply)
 		g.pendingSettings = nil

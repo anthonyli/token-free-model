@@ -55,7 +55,7 @@ export function reportedUsage(usage) {
   if (!usage || typeof usage !== 'object') return;
   const result = {};
   for (const [name, value] of [
-    ['inputTokens', usage.prompt_tokens], ['outputTokens', usage.completion_tokens],
+    ['inputTokens', usage.prompt_tokens ?? usage.input_tokens], ['outputTokens', usage.completion_tokens ?? usage.output_tokens],
     ['cachedTokens', usage.prompt_tokens_details?.cached_tokens],
     ['cacheWriteTokens', usage.prompt_tokens_details?.cache_write_tokens],
   ]) {

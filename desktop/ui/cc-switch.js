@@ -29,6 +29,10 @@ const ccSwitch=(()=>{
     const offline=$('ccSwitch').disabled, pending=offline || sending || loading;
     const first=saved()===undefined, unchanged=saved()===model.value;
     const fixed=pin.checked, importing=first || fixed;
+    const target=state.ccSwitchApps?.find(item=>item.id===app.value);
+    const activation=target?.additive===true?
+      '确认导入后默认添加到 '+target.name+'，保留已有供应商。':
+      '默认不切换当前供应商，需要时可在 CC Switch 中手动切换。';
     app.disabled=model.disabled=pin.disabled=pending || !app.value || !model.querySelector('optgroup');
     submit.disabled=model.disabled || !model.value || (!fixed && routes===null);
     again.hidden=fixed || !unchanged || loading;
@@ -38,12 +42,14 @@ const ccSwitch=(()=>{
     submit.querySelector('svg').toggleAttribute('hidden',!importing);
     motion.text(submit.querySelector('span'),fixed?'单独导入':first?'保存并导入':unchanged?'完成':'保存选择');
     $('ccMode').hidden=!app.value;
-    motion.text($('ccMode'),fixed?'在 CC Switch 中直接切换。每次导入都会新增一项，改名或删除后需手动更新。':
-      first?'首次在 CC Switch 中确认并启用 TF，以后回这里切换即可。':
+    motion.text($('ccMode'),fixed?activation+'每次导入都会新增一项，改名或删除后需手动更新。':
+      first?activation+'以后回到 TF 就能更换分组或模型。':
       unchanged?'已在 TF 保存。仅当 CC Switch 中没有 TF 时才需重新导入。':
       '保存后，下一条请求就会使用新的选择。无需重新导入。');
-    $('ccHint').hidden=!notes[app.value];
-    motion.text($('ccHint'),notes[app.value]??'');
+    const hint=app.value==='opencode' && !fixed?
+      '在 OpenCode 的 /models 中搜索 tf-ccswitch-opencode。':notes[app.value];
+    $('ccHint').hidden=!hint;
+    motion.text($('ccHint'),hint??'');
     if (offline) motion.message(error,'本机免 Key 网关已断开，请检查访问方式后重试。');
     else if (!fixed && routes===null) motion.message(error,'无法读取 cc-switch.local.json，请检查格式和文件权限后重启 TF。');
   }

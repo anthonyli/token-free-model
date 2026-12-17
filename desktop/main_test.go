@@ -275,7 +275,14 @@ send({status:"ready", flag:process.argv[2], preloaded:!!process.env.TEST_DESKTOP
   }}]});
 console.log('ignore this');
 send({status:200, message:"not a snapshot"});
-process.stdin.on('data', (data) => send({status:"ready", command:data.toString()}));
+process.stdin.on('data', (data) => {
+  const command=data.toString();
+  const query=/^history:(\d+):0:8640000000000000:2\n$/.exec(command);
+  if (query) return send({status:"history-result",requestID:query[1],result:{count:75,page:2}});
+  const clear=/^requests:(\d+):clear\n$/.exec(command);
+  if (clear) return send({status:"requests-saved",requestID:clear[1]});
+  send({status:"ready", command});
+});
 process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
 `)
 	t.Chdir(repo)
@@ -314,6 +321,16 @@ process.stdin.on('end', () => send({status:"error", message:"got EOF"}));
 		}
 	}
 	wait("flag", "--desktop")
+	if _, err := g.RequestHistory(10, 10, 0); err == nil {
+		t.Fatal("invalid history range accepted")
+	}
+	report, err := g.RequestHistory(0, 8640000000000000, 2)
+	if err != nil || report.(map[string]any)["count"] != float64(75) {
+		t.Fatalf("history query failed: %v, %v", report, err)
+	}
+	if err := g.ClearRequests(); err != nil {
+		t.Fatal(err)
+	}
 	if g.Snapshot()["preloaded"] != false {
 		t.Fatal("runtime preloaded .env ahead of the shared workspace loader")
 	}

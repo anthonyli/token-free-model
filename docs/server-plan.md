@@ -87,7 +87,7 @@ HTTP 服务使用同一份配置，将 `server.products` 的名称作为环境�
 
 ## 安装 CLI 或从源码启动
 
-需要 Node.js 22.15+。使用 npm 上的版本时，执行 `npm install -g token-free-model`。要安装本地构建，可先在仓库执行 `npm pack`，复制生成的包，在目标主机执行 `npm install -g ./token-free-model-0.0.2.tgz`。也可以在源码根目录用 `node bin/server.js` 代替下文的 `tfm`。
+需要 Node.js 22.15+。使用 npm 上的版本时，执行 `npm install -g token-free-model`。要安装本地构建，可先在仓库执行 `npm pack`，复制生成的包，在目标主机执行 `npm install -g ./token-free-model-0.0.3.tgz`。也可以在源码根目录用 `node bin/server.js` 代替下文的 `tfm`。
 
 在一个固定的服务目录执行下列命令。
 

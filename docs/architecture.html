@@ -208,7 +208,7 @@ add('desk','starts','screen','macOS 桌面与 CLI','管理渠道、启动本机�
 '桌面和命令行各做什么？','桌面和命令行都能管理同一工作目录。两者都能独立启动网关，默认端口相同，一次只需开一个。',
 [
  ['桌面如何启动','Go 和 MyGo 提供窗口，网页界面负责交互。桌面启动 Node.js 或 Bun 子进程运行 @bin/server.js --desktop@，通过标准输入输出交换配置和状态，应用调用则走本机 HTTP。退出桌面时关闭它启动的网关。'],
- ['日常管理','免费渠道中增删或更换 Key、确认套餐、设置上限，单独同步或重试某个来源。模型目录看详情和历史实测，路由分组调整顺序，插件页管理授权。应用接入页复制地址、切换本机免密、查看最近请求。'],
+ ['日常管理','免费渠道中增删或更换 Key、确认套餐、设置上限，单独同步或重试某个来源。模型目录看详情和历史实测，路由分组调整顺序，插件页管理授权。应用接入页复制地址、切换本机免密。请求记录页按本地日期查询 SQLite 中的模型统计和分页调用明细。'],
  ['CLI 命令','@tfm init@ 创建含随机网关 Key 的配置，保留已有文件。@tfm start@ 启动，@tfm status@ 查健康，@tfm offers@ 查活动，@tfm catalog@ 查候选，@tfm models@ 查已配置来源与额度。@tfm free-key@ 管确认记录，@tfm plugin@ 管插件。'],
  ['界面与更新','支持浅色、深色、跟随系统和隐私说明。启动及每 30 分钟查 GitHub 正式版，每 4 秒查本机包，优先较高构建号，同号优先本机。可关闭自动下载。在线包核对签名，安装重启前等在途请求结束。@TFM_UPDATES_OFFLINE=1@ 只检查本机更新。']
 ],'桌面只监听回环地址。安装版和项目目录可能使用不同的工作目录，需核对 TOKEN_FREE_MODEL_HOME。','desktop/main.go desktop/ui/index.html desktop/update_online.go desktop/update.go bin/server.js src/cli.js test/cli.test.js');
@@ -229,7 +229,7 @@ add('connect','starts','link','Magpie 与 CC Switch','把客户端接到 TF 的 
  ['同步选项','本机免密且连接同一地址时，桌面把分组新增、改名和删除同步到 Magpie 可选列表，校验写入并可重试。Agent 若仍选着旧名字，需要重新选择。'],
  ['CC Switch','一种用法是导入稳定别名，如 @tf-ccswitch-codex@，让桌面网关把下一条请求转到当前选择，每个应用互不影响。另一种是单独导入固定调用名，改名后需更新。公开占位值 @tf-cc@ 仅在直接本机免密时触发协议适配。'],
  ['目标应用','Claude Code 和 Claude Desktop 走 Messages，Codex 和 Grok Build 走 Responses。OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Antigravity、Oh My Pi、Copilot CLI、WorkBuddy 和 ZCode 走兼容聊天接口。']
-],'导入后还要在目标应用确认并启用。跟随的分组失效会提示重选，网关不会擅自改用 auto。','desktop/magpie_groups.go desktop/cc_switch.go desktop/cc_switch_link.go src/cc-switch.js plugins/token-free-model-plugin/index.mjs test/cc-switch-protocol.test.js');
+],'在 CC Switch 确认导入后，支持并存的应用默认添加 TF，其他应用保留手动切换。跟随的分组失效会提示重选，网关不会擅自改用 auto。','desktop/magpie_groups.go desktop/cc_switch.go desktop/cc_switch_link.go src/cc-switch.js plugins/token-free-model-plugin/index.mjs test/cc-switch-protocol.test.js');
 
 add('sdk','starts','code','Node.js SDK','在 Next.js 等后端进程内调用',
 '已有后端怎样直接用 TF？','在服务端创建并复用一个 Gateway 实例。应用自己管理登录、用户权限、文档和历史，无需再监听 TF 端口。',

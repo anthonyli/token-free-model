@@ -62,3 +62,54 @@ func (g *Gateway) finishSettings(kind, id string, err error) {
 		g.pendingSettings = nil
 	}
 }
+
+type gatewayReply struct {
+	result any
+	err    error
+}
+
+// Login completion can wait minutes for a browser callback. Keep independent
+// request slots so cancel, list and ordinary settings remain responsive.
+func (g *Gateway) gatewayCall(kind, command string, timeout time.Duration) (any, error) {
+	g.mu.Lock()
+	if g.last["status"] != "ready" || g.stdin == nil || g.restarting || g.updateReady != nil {
+		g.mu.Unlock()
+		return nil, errors.New("网关尚未就绪")
+	}
+	if g.pendingCalls == nil {
+		g.pendingCalls = make(map[string]chan gatewayReply)
+	}
+	g.settingsSeq++
+	id := strconv.FormatUint(g.settingsSeq, 10)
+	in := g.stdin
+	reply := make(chan gatewayReply, 1)
+	g.pendingCalls[id] = reply
+	g.mu.Unlock()
+
+	go func() {
+		if err := writeCommand(in, kind+":"+id+":"+command); err != nil {
+			g.finishCall(id, gatewayReply{err: errors.New("无法向网关发送请求")})
+		}
+	}()
+	select {
+	case response, ok := <-reply:
+		if !ok {
+			return nil, errors.New("网关已退出，无法获取结果")
+		}
+		return response.result, response.err
+	case <-time.After(timeout):
+		g.mu.Lock()
+		delete(g.pendingCalls, id)
+		g.mu.Unlock()
+		return nil, errors.New("网关响应超时，请检查当前状态")
+	}
+}
+
+func (g *Gateway) finishCall(id string, result gatewayReply) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if reply := g.pendingCalls[id]; reply != nil {
+		delete(g.pendingCalls, id)
+		reply <- result
+	}
+}

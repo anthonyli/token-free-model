@@ -31,7 +31,7 @@ func (g *Gateway) CCSwitchModels() ([]string, error) {
 }
 
 func (g *Gateway) SaveCCSwitchRoute(app, model string) error {
-	if ccSwitchFormat(g.Snapshot(), app) == "" || model == "" || len(model) > 4096 {
+	if ccSwitchApp(g.Snapshot(), app).format == "" || model == "" || len(model) > 4096 {
 		return errors.New("请选择应用和分组或模型")
 	}
 	if !g.settingsMu.TryLock() {
@@ -63,7 +63,7 @@ func (g *Gateway) AddToCCSwitch(app, model string, follow bool) error {
 }
 
 func (g *Gateway) ccSwitchLink(app, model string, follow bool) (string, error) {
-	if ccSwitchFormat(g.Snapshot(), app) == "" || model == "" {
+	if ccSwitchApp(g.Snapshot(), app).format == "" || model == "" {
 		return "", errors.New("请选择应用和分组或模型")
 	}
 	address, err := ccSwitchAddress(g.Snapshot())

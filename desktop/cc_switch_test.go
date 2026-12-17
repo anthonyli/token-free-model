@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"sync/atomic"
 	"testing"
 )
@@ -77,7 +78,8 @@ func TestCCSwitchCatalogAndSelection(t *testing.T) {
 				}
 				q := u.Query()
 				if q.Get("model") != model || q.Get("name") != name || q.Get("apiKey") != "tf-cc" ||
-					q.Get("endpoint") != local.URL+app.path || q.Get("apiFormat") != app.format {
+					q.Get("endpoint") != local.URL+app.path || q.Get("apiFormat") != app.format ||
+					q.Get("enabled") != strconv.FormatBool(ccSwitchTestAdditive(app.id)) {
 					t.Errorf("wrong target (follow=%t): %v", follow, q)
 				}
 			}

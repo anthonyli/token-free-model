@@ -1,6 +1,6 @@
 # macOS 桌面端与应用接入
 
-[返回首页](../README.md) · [添加渠道](#在桌面端添加免费渠道) · [模型目录](#模型目录) · [Magpie](#添加到-magpie) · [CC Switch](#接入-cc-switch) · [更新](#更新桌面端)
+[返回首页](../README.md) · [添加渠道](#在桌面端添加免费渠道) · [模型目录](#模型目录) · [请求记录](#请求记录) · [Magpie](#添加到-magpie) · [CC Switch](#接入-cc-switch) · [更新](#更新桌面端)
 
 桌面端可以管理密钥、查看模型和调整分组。要让已有应用使用 TF，先启用一个来源，再到「应用接入」复制地址或导入配置。
 
@@ -44,6 +44,18 @@ NVIDIA Build 仅供内部测试评估。Agnes 可选择中国站或国际站，�
 
 分组里有哪些模型、什么时候会切到组外，见[路由分组](api.md#路由分组)。
 
+## 请求记录
+
+打开「网关 → 请求记录」，上方按实际模型汇总请求数、成功率、平均耗时和输入、输出 Token 数，下方按发起时间从新到旧列出每次请求。默认显示「今天」。可切换「最近 7 天」「最近 30 天」或「全部」。按本机自然日计算，最近 7 天包括今天和前 6 天，最近 30 天包括今天和前 29 天。明细每页 50 条，模型统计和 Token 合计覆盖所选时段的所有页。
+
+已结束的请求保存在本机 `.tfm/requests.sqlite`，重启后仍可查看。首次使用时会自动导入旧的 `requests.local.json`，成功后移除旧文件。记录没有条数或时间上限，保留至手动清空。
+
+「请求明细」分别显示每次请求的输入和输出 Token 数，「模型统计」同时列出每个模型和全部模型的合计。只汇总已结束请求最后一次尝试中上游报告的数值。流式响应重复上报时，每项取最后一个有效值。未上报的用量和旧记录中缺失的用量显示为「—」，不参与合计。上游明确返回的 0 会正常显示。
+
+点击右上角「清空全部」并确认，可删除所有日期的本机请求记录和对应统计，包括当前筛选范围外的记录。此操作无法撤销，不会中断正在执行的请求。这些请求结束后也不会重新写入记录。之后发起的请求会正常记录。
+
+应用填写的 `auto`、分组或模型名显示在「请求模型」列。「实际模型」显示最后尝试的模型。如果中途自动切换，明细标出尝试次数，整次调用只计一次，耗时包含重试和流式输出。未调用任何模型的失败单列为「未路由」。成功率和平均耗时只统计已结束的请求，取消和流式中断均不计为成功。
+
 ## 添加到 Magpie
 
 启动 TF，确认至少有一个可用来源。在桌面端打开 **应用接入 → 添加到 Magpie**，核对后确认导入。进入 Magpie 的 **Agent** 页，在对应应用的模型选择器里搜索 `token-free-model/`。
@@ -78,10 +90,10 @@ magpie plugin login token-free-model 1
 在 Mac 上启动 TF 和 CC Switch，确认 TF 处于本机免 Key 模式，有能处理对话的免费模型。每次打开「配置接入」，TF 都会读取 CC Switch 保存的应用顺序和显示设置。没有自定义设置时，按 [CC Switch 4.0.55 的默认顺序](https://github.com/farion1231/cc-switch/blob/v4.0.55/src/config/appSpecs.ts)列出支持的应用。CC Switch 侧栏还可能把检测到已安装的应用排在前面。
 
 1. 打开 TF 的 **应用接入 → CC Switch → 配置接入**，选择应用和分组，例如 Codex 和「编程开发」。
-2. 保持「把这一项单独添加到 CC Switch」未勾选，点 **保存并导入**。到 CC Switch 确认导入，再为该应用启用 **TF**。首次切换后，已打开的命令行客户端可能需要重启。
+2. 保持「把这一项单独添加到 CC Switch」未勾选，点 **保存并导入**。到 CC Switch 核对并确认导入。OpenCode 等应用默认直接添加 **TF**，已有供应商会保留。Codex 等应用默认不切换，使用前请在 CC Switch 中手动切换到 **TF**。已打开的客户端可能需要重新加载配置。
 3. 下次在 TF 的同一位置换成「深度推理」，点 **保存选择**。下一条请求使用新选择，各应用互不影响。TF 里改名会更新选择。删除正在使用的分组后，请在这里另选一个。
 
-TF 会先保存你的选择。若在 CC Switch 取消了导入，可以回到 TF 点 **重新导入 TF**。已有 TF 时无需再导入，[CC Switch 的导入链接](https://github.com/farion1231/cc-switch/blob/v4.0.55/docs/guides/deeplink-site-integration-guide-zh.md)每次都会新增供应商。
+首次导入、重新导入和单独导入都使用相同的默认开关。可以在 CC Switch 确认框中修改。TF 会先保存你的选择。若在 CC Switch 取消了导入，可以回到 TF 点 **重新导入 TF**。已有 TF 时无需再导入，[CC Switch 的导入链接](https://github.com/farion1231/cc-switch/blob/v4.0.55/docs/guides/deeplink-site-integration-guide-zh.md)每次都会新增供应商。
 
 **希望直接在 CC Switch 里切换常用分组？** 勾选「把这一项单独添加到 CC Switch」，点 **单独导入**。它会固定使用本次选择的调用名。成员调整仍由 TF 处理。改名或删除后，请在 CC Switch 更新或移除对应项。
 
@@ -91,9 +103,10 @@ TF 会先保存你的选择。若在 CC Switch 取消了导入，可以回到 TF
 | Claude Desktop | 导入时保持「立即切换」关闭。请按 [CC Switch 本地路由说明](https://github.com/farion1231/cc-switch/blob/v4.0.55/docs/user-manual/zh/2-providers/2.6-claude-desktop.md)启用本地路由并重启 Claude Desktop，使用时保持 CC Switch 运行。 |
 | Codex | 使用 HTTP Responses，关闭内置网页搜索。支持普通函数和命名空间内的函数，无法跨协议复用加密推理历史或执行托管工具。 |
 | Grok Build | 使用 HTTP Responses，地址已包含 `/v1`。 |
-| OpenCode、OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、Copilot CLI、ZCode | 使用 OpenAI 兼容的 Chat Completions。导入后在 CC Switch 中启用，再到应用里选择该模型。 |
-| Antigravity | 使用 OpenAI 兼容协议。导入网关根地址，由应用补全接口路径。 |
-| WorkBuddy | 使用完整的 `/v1/chat/completions` 地址。请避免同时启用模型 ID 相同的配置。 |
+| OpenCode | 确认导入后默认添加到应用配置。跟随 TF 时在 `/models` 中搜索 `tf-ccswitch-opencode`，单独导入时搜索所选模型或分组的调用名。旧版导入的 TF 若还在「可添加」中，点一次「添加」即可，无需重新导入。 |
+| OpenClaw、Hermes、Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、Copilot CLI、ZCode | 使用 OpenAI 兼容的 Chat Completions。确认导入后默认添加到应用配置，再到应用里选择该模型。 |
+| Antigravity | 默认不切换当前供应商。使用 OpenAI 兼容协议。导入网关根地址，由应用补全接口路径。 |
+| WorkBuddy | 默认添加到应用配置。使用完整的 `/v1/chat/completions` 地址。请避免同时启用模型 ID 相同的配置。 |
 
 「目标应用」仅列出 CC Switch 接受链接导入且 TF 支持相应协议的应用。Gemini CLI、CodeBuddy CLI 和 Qoder CLI 暂未列入。
 

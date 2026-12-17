@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { bodyOf, provider, reply, upstream } from './helpers.js';
+import { bodyOf, deferred, event, provider, reply, upstream } from './helpers.js';
 
 const bin = fileURLToPath(new URL('../bin/server.js', import.meta.url));
 const saved = { '写作-1': ['local/m', 'missing/future-model'], other: ['local/org/n:free'] };
@@ -106,6 +106,9 @@ test('CC Switch 4.0.55 应用顺序和名称与上游一致，新增跟随卡独
   const { start, sent } = await fixture(t, models);
   const server = await start();
   assert.deepEqual(server.initial.ccSwitchApps.map(({ id, name }) => [id, name]), expected);
+  assert.deepEqual(server.initial.ccSwitchApps.filter(app => app.additive).map(app => app.id), [
+    'opencode', 'openclaw', 'hermes', 'pi', 'mcode', 'kimi', 'dsh', 'omp', 'copilot', 'workbuddy', 'zcode',
+  ]);
   const routes = Object.fromEntries(added.map((id, i) => [id, 'local/' + models[i]]));
   for (const app of added) {
     await desktopSave(server, 'ccswitch', { app, model: routes[app] });
@@ -294,4 +297,138 @@ test('桌面和 CLI 只展示可免费使用的模型和详情，未接入的免
     assert.deepEqual(source.modelTypes.map(m => m.id), ['m:free', 'pic:free']);
     checkCatalog(source);
   }
+});
+
+async function historyPage(next, page = 1, from = 0, until = 8640000000000000) {
+  let frame = await next('history:81:'+from+':'+until+':'+page);
+  while (frame.status==='ready') frame = await next();
+  assert.equal(frame.status,'history-result');
+  assert.equal(frame.requestID,'81');
+  return frame.result;
+}
+
+test('请求记录按调用合并重试，并发流中断和未路由失败各自结算，重启恢复，手动清空', async t => {
+  const { start, cwd, local } = await fixture(t);
+  const endStream = deferred();
+  const first = await upstream(t, (_, res) => {
+    res.writeHead(503);
+    res.end(JSON.stringify({usage:{prompt_tokens:99,completion_tokens:88}}));
+  });
+  const stream = await upstream(t, async (_, res) => {
+    res.setHeader('Content-Type','text/event-stream');
+    event(res, { content:'private-reply' });
+    res.write('data: {"choices":[],"usage":{"input_tokens":15,"output_tokens":0}}\n\n');
+    await endStream.promise;
+    res.end('data: {"error":{"message":"private-failure"}}\n\n');
+  });
+  const config = join(cwd, 'requests.json');
+  await writeFile(config, JSON.stringify({ providers: [
+    provider('first', first), provider('second', local), provider('stream', stream),
+  ] }));
+  const { initial, next } = await start(config);
+  assert.equal(initial.hasRequests, false);
+  const call = (model, stream = false) => fetch(initial.baseURL + '/chat/completions', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ model, stream, messages:[{ role:'user', content:'private-prompt' }] }),
+  });
+  async function until(check) {
+    for (let i=0; i<30; i++) {
+      const { requests } = await historyPage(next);
+      assert.doesNotMatch(JSON.stringify(requests), /private-|secret/);
+      if (check(requests)) return requests;
+    }
+    assert.fail('未收到预期的请求记录');
+  }
+  assert.equal((await call('auto')).status, 200);
+  const [auto] = await until(rows=>rows[0]?.status==='completed');
+  assert.equal(auto.requestedModel, 'auto');
+  assert.equal(auto.model, 'second/m');
+  assert.equal(auto.attempts, 2);
+  assert.deepEqual([auto.inputTokens, auto.outputTokens], [3, 2]);
+  assert.ok(auto.at>0 && auto.durationMs>=0);
+  const streaming = await call('stream/m', true);
+  assert.equal(streaming.status, 200);
+  assert.ok((await call('missing/m')).status>=400);
+  const rows = await until(rows=>rows[0]?.status==='failed');
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].attempts, 0);
+  assert.equal(rows[0].model, undefined);
+  assert.equal(rows[1].status, 'pending');
+  endStream.resolve();
+  await streaming.text();
+  const final = await until(rows=>rows[1]?.status==='stream_failed');
+  assert.equal(final[1].model, 'stream/m');
+  assert.deepEqual([final[1].inputTokens, final[1].outputTokens], [15, 0]);
+  assert.equal(final[0].inputTokens, undefined);
+  assert.equal(final[0].outputTokens, undefined);
+  assert.ok(final[1].durationMs>=0);
+  assert.deepEqual(final[2], auto);
+  const file = join(cwd, '.tfm', 'requests.sqlite');
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const saved = await readFile(file, 'utf8');
+  assert.doesNotMatch(saved, /private-|secret/);
+  assert.deepEqual((await historyPage(next)).requests, final);
+  const restored = await start(config);
+  assert.deepEqual((await historyPage(restored.next)).requests, final);
+  const cleared = await restored.next('requests:42:clear');
+  assert.equal(cleared.hasRequests, false);
+  assert.deepEqual(await restored.next(), {status:'requests-saved',requestID:'42'});
+  assert.equal((await historyPage(restored.next)).count, 0);
+  assert.equal((await start(config)).initial.hasRequests, false);
+});
+
+test('请求记录超过 100 条可跨页查询，重启后仍可访问，查询模型不占用记录', async t => {
+  const { start } = await fixture(t);
+  const { initial, next } = await start();
+  for (let i=0; i<=100; i++) {
+    const model = 'missing/'+i;
+    const result = await fetch(initial.baseURL + '/chat/completions', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ model, messages:[{ role:'user', content:'hi' }] }),
+    });
+    await result.text();
+    if (i===50) await (await fetch(initial.baseURL+'/models')).text();
+  }
+  const summary = await historyPage(next);
+  assert.equal(summary.count,101);
+  assert.equal(summary.groups[0].count,101);
+  assert.equal(summary.requests.length,50);
+  assert.equal(summary.pages,3);
+  const restored = await start();
+  assert.equal(restored.initial.requests,undefined);
+  const last = await historyPage(restored.next,3);
+  assert.equal(last.count,101);
+  assert.equal(last.requests.length,1);
+  assert.equal(last.requests[0].requestedModel, 'missing/0');
+  assert.equal((await historyPage(restored.next,1,0,last.requests[0].at)).count,0);
+});
+
+test('流式请求合并分段上报的 Token，重复上报不累加，重启后可读', async t => {
+  const { start, cwd } = await fixture(t);
+  const url = await upstream(t, (_, res) => {
+    res.setHeader('Content-Type','text/event-stream');
+    const report = usage => res.write('data: '+JSON.stringify({choices:[],usage})+'\n\n');
+    report({prompt_tokens:1234});
+    event(res, {content:'answer'});
+    report({completion_tokens:3});
+    event(res, {}, 'stop');
+    report({completion_tokens:8});
+    report({completion_tokens:8});
+    res.end('data: [DONE]\n\n');
+  });
+  const config = join(cwd, 'stream-usage.json');
+  await writeFile(config, JSON.stringify({providers:[provider('tokens', url)]}));
+  const {initial,next} = await start(config);
+  const result = await fetch(initial.baseURL+'/responses', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({model:'tokens/m',stream:true,input:'test'}),
+  });
+  assert.equal(result.status,200);
+  await result.text();
+  let record;
+  do { record = (await historyPage(next)).requests[0]; } while (!record || record.status==='pending');
+  assert.equal(record.status,'completed');
+  assert.equal(record.inputTokens,1234);
+  assert.equal(record.outputTokens,8);
+  assert.deepEqual((await historyPage((await start(config)).next)).requests,[record]);
 });

@@ -167,7 +167,7 @@ function cancelOnClose(iterator, cancel) {
   };
 }
 
-async function* chatChunks(response, provider, config) {
+async function* chatChunks(response, provider, config, observeUsage) {
   const workBuddy = provider.plugin?.package === '@magpie-community/opencode-workbuddy-auth' &&
     ['workbuddy', 'workbuddy-ai'].includes(provider.plugin.provider);
   let finished = false;
@@ -180,6 +180,7 @@ async function* chatChunks(response, provider, config) {
     try { chunk = JSON.parse(frame.data); } catch {
       throw new GatewayError('上游返回无效的流式 JSON', { status: 502, code: 'invalid_upstream_response', retryable: true });
     }
+    if (chunk?.usage) observeUsage(chunk.usage);
     if (chunk.error || planFailure(provider, 200, chunk)) {
       throw upstreamError(provider, errorStatus(chunk.error?.status), chunk, response.headers.get('retry-after'), config.cooldownMs);
     }
@@ -743,7 +744,7 @@ export class Gateway {
     return until - now;
   }
 
-  async request(protocol, input, { signal, sessionId, clientId: caller, allowedGroups, productId, ccSwitch = false } = {}) {
+  async request(protocol, input, { signal, sessionId, clientId: caller, allowedGroups, productId, ccSwitch = false, onAttempt, onUsage } = {}) {
     if (this.closed) throw new GatewayError('网关已关闭', { status: 503, code: 'gateway_closed' });
     const { product, clientId } = this.#identity(productId, caller);
     if (product?.groups) allowedGroups = product.groups;
@@ -952,12 +953,21 @@ export class Gateway {
           if (currentRelease === lease.release) currentRelease = null;
         };
         const meta = { requestID, provider: provider.id, model: entry.publicID, requestedModel, attempts };
+        // Reporting must never interrupt a leased attempt.
+        if (onAttempt) {
+          try { Promise.resolve(onAttempt(meta.model, attempts)).catch(() => {}); } catch {}
+        }
         this.emit({ type: 'attempt', ...meta, attempt: attempts });
         const outcome = route?.commit && type === 'text' ? new RouteOutcome() : undefined;
         let usage;
-        const observe = (raw) => {
-          outcome?.observe(raw);
-          if (raw.usage) usage = reportedUsage(raw.usage) ?? usage;
+        // Stream frames may repeat cumulative counts or report each side separately.
+        const observeUsage = (raw) => {
+          const counters = reportedUsage(raw);
+          if (!counters) return;
+          usage = { ...usage, ...counters };
+          if (onUsage) {
+            try { Promise.resolve(onUsage(usage.inputTokens, usage.outputTokens)).catch(() => {}); } catch {}
+          }
         };
         const complete = () => {
           checkAbort();
@@ -996,7 +1006,7 @@ export class Gateway {
           if (!response.ok) {
             let errorBody;
             try { errorBody = await readJSON(response, this.config.maxResponseBytes); } catch { checkAbort(); }
-            usage = reportedUsage(errorBody?.usage);
+            observeUsage(errorBody?.usage);
             throw upstreamError(provider, response.status, errorBody, response.headers.get('retry-after'), this.config.cooldownMs);
           }
           if (!body.stream) {
@@ -1013,12 +1023,13 @@ export class Gateway {
               return { ...meta, bytes, contentType };
             }
             let reply = await readJSON(response, this.config.maxResponseBytes);
-            usage = reportedUsage(reply?.usage);
+            observeUsage(reply?.usage);
             if (reply?.error || planFailure(provider, 200, reply)) {
               throw upstreamError(provider, errorStatus(reply.error?.status), reply, response.headers.get('retry-after'), this.config.cooldownMs);
             }
             if (moss) reply = mossResponse(reply);
             if (scaledown) reply = scaledownResponse(current.id, reply);
+            if (moss || scaledown) observeUsage(reply?.usage);
             if (kolors && Array.isArray(reply?.images)) reply = { ...reply, data: reply.images };
             if (type !== 'text') {
               if (!speech && !mediaResponse(type, reply)) throw invalidMedia();
@@ -1036,7 +1047,7 @@ export class Gateway {
             checkAbort();
             dispose();
             const data = convertResponse(protocol, reply, { model: requestedModel, toolNames });
-            observe(reply);
+            outcome?.observe(reply);
             complete();
             await cleanup();
             return { ...meta, data };
@@ -1053,7 +1064,7 @@ export class Gateway {
             } else await response.body?.cancel();
             throw new GatewayError('上游未返回 SSE 响应', { status: 502, code: 'invalid_upstream_response', retryable: true });
           }
-          const iterator = chatChunks(response, provider, this.config)[Symbol.asyncIterator]();
+          const iterator = chatChunks(response, provider, this.config, observeUsage)[Symbol.asyncIterator]();
           const prefix = [];
           let bytes = 0;
           for (;;) {
@@ -1071,11 +1082,11 @@ export class Gateway {
           checkAbort();
           const chunks = async function* () {
             try {
-              for (const chunk of prefix) { observe(chunk); yield chunk; }
+              for (const chunk of prefix) { outcome?.observe(chunk); yield chunk; }
               for (;;) {
                 const next = await iterator.next();
                 if (next.done) break;
-                observe(next.value);
+                outcome?.observe(next.value);
                 yield next.value;
               }
             } finally {

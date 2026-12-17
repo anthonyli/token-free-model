@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="plugins.css">
 <link rel="stylesheet" href="directory.css">
 <link rel="stylesheet" href="sidebar.css">
+<link rel="stylesheet" href="requests.css">
 <link rel="stylesheet" href="motion.css">
 </head>
 <body>
@@ -34,6 +35,7 @@
 <symbol id="plug" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0Zm7 10v4"/></symbol>
 <symbol id="routes" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M6 9v6a3 3 0 0 0 3 3h6M9 6h12m-3-3 3 3-3 3"/></symbol>
 <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6m3-4v5l3 2"/></symbol>
 <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 1 0-7-7l-1.5 1.5M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 1 0 7 7l1.5-1.5"/></symbol>
 <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
 <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -113,12 +115,13 @@
 <aside aria-label="侧边栏">
   <nav id="navigation" aria-label="主导航">
     <span class="navSection">资源</span>
-    <button data-page="cloud" aria-label="免费渠道" aria-current="page"><svg aria-hidden="true"><use href="#cloud"/></svg><span>免费渠道</span></button>
+    <button data-page="cloud" aria-label="免费渠道" aria-current="page"><svg aria-hidden="true"><use href="#cloud"/></svg><span><span class="navExtra">免费</span>渠道</span></button>
     <button data-page="plugins" aria-label="插件中心"><svg aria-hidden="true"><use href="#puzzle"/></svg><span>插件<span class="desktopLabel">中心</span></span></button>
-    <button data-page="models" aria-label="模型目录"><svg aria-hidden="true"><use href="#layers"/></svg><span>模型目录</span></button>
+    <button data-page="models" aria-label="模型目录"><svg aria-hidden="true"><use href="#layers"/></svg><span>模型<span class="navExtra">目录</span></span></button>
     <span class="navSection">网关</span>
     <button data-page="groups" aria-label="路由分组"><svg aria-hidden="true"><use href="#junction"/></svg><span>路由分组</span></button>
     <button data-page="connect" aria-label="应用接入"><svg aria-hidden="true"><use href="#link"/></svg><span>应用接入</span></button>
+    <button data-page="requests" aria-label="请求记录"><svg aria-hidden="true"><use href="#history"/></svg><span>请求记录</span></button>
   </nav>
 </aside>
 <main id="main">
@@ -126,6 +129,7 @@
     <h1 id="heading">免费渠道</h1>
     <p id="hint">按输出类型查找模型。账号赠额单独列出，用完后可能收费。</p>
     <div class="headerActions">
+      <button class="button" id="clearRequests" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#trash"/></svg>清空全部</button>
       <button class="button" id="sync" disabled><svg><use href="#refresh"/></svg><span>同步模型</span></button>
       <button class="button primary" id="addPlugin" aria-haspopup="dialog" hidden><svg><use href="#plus"/></svg>添加插件</button>
       <button class="button primary" id="newGroup" aria-haspopup="dialog" hidden><svg><use href="#plus"/></svg>新建分组</button>
@@ -276,15 +280,70 @@
         <button class="button primary" id="ccSwitch" aria-haspopup="dialog">配置接入<svg aria-hidden="true"><use href="#right"/></svg></button>
       </div>
     </div>
-    <h2>最近请求</h2><p id="event" role="status">暂无请求</p>
     <h2>软件更新</h2>
     <button class="panel pair" id="autoDownload" role="switch" aria-checked="true" aria-label="自动下载更新" aria-describedby="updateHint" disabled>
       <span>自动下载更新<small class="secondary" id="updateHint"></small></span>
       <i aria-hidden="true"></i>
     </button>
   </section>
+  <section id="requestsPage" hidden>
+    <div class="filters" id="requestRange" role="group" aria-label="按请求发起时间筛选">
+      <button data-days="1" aria-pressed="true">今天</button>
+      <button data-days="7" aria-pressed="false">最近 7 天</button>
+      <button data-days="30" aria-pressed="false">最近 30 天</button>
+      <button data-days="0" aria-pressed="false">全部</button>
+    </div>
+    <p id="requestHistoryWarning" class="note" role="status" hidden></p>
+    <div id="requestsEmpty" class="emptyRoutes" role="status">
+      <svg aria-hidden="true"><use href="#history"/></svg>
+      <h2 id="requestsEmptyTitle">暂无请求记录</h2>
+      <p id="requestsEmptyHint">应用通过 TF 调用模型后，这里会显示统计和明细。</p>
+      <button class="button" id="showAllRequests" hidden>查看全部记录</button>
+      <button class="button" id="requestsConnect">应用接入<svg aria-hidden="true"><use href="#right"/></svg></button>
+    </div>
+    <div id="requestReport" hidden>
+      <div class="groupTitle">
+        <h2 id="summaryTitle">模型统计</h2><small id="summaryCount"></small>
+        <button class="more" id="toggleSummary" aria-controls="requestSummary" aria-expanded="false" hidden></button>
+      </div>
+      <div class="panel">
+        <table aria-labelledby="summaryTitle" class="summaryTable">
+          <thead><tr><th>实际模型</th><th>请求数</th><th>成功率</th><th>平均耗时</th><th>输入 Token</th><th>输出 Token</th></tr></thead>
+          <tbody id="requestSummary"></tbody>
+        </table>
+      </div>
+      <p class="caption">按最后尝试的模型统计。成功率、平均耗时和 Token 合计只统计已结束的请求。未上报的用量显示为「—」，不计入合计。</p>
+      <div class="groupTitle" id="requestDetailHeading">
+        <h2 id="detailTitle">请求明细</h2><small id="detailCount"></small>
+        <div id="requestPager" role="group" aria-label="请求明细分页" hidden>
+          <button class="icon" id="firstRequests" aria-label="第一页" title="第一页">«</button>
+          <button class="icon" id="prevRequests" aria-label="上一页" title="上一页"><svg aria-hidden="true"><use href="#right"/></svg></button>
+          <small id="requestPageNumber" aria-live="polite"></small>
+          <button class="icon" id="nextRequests" aria-label="下一页" title="下一页"><svg aria-hidden="true"><use href="#right"/></svg></button>
+          <button class="icon" id="lastRequests" aria-label="最后一页" title="最后一页">»</button>
+        </div>
+      </div>
+      <div class="panel">
+        <table aria-labelledby="detailTitle" class="detailTable">
+          <thead><tr><th>时间</th><th>请求模型</th><th>实际模型</th><th>状态</th><th>耗时</th><th>输入 Token</th><th>输出 Token</th></tr></thead>
+          <tbody id="requestDetails"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
 </main>
 <div id="toast" role="status" hidden></div>
+<dialog id="clearRequestsDialog" aria-labelledby="clearRequestsTitle" aria-describedby="clearRequestsHint">
+  <div id="clearRequestsBody">
+    <h2 id="clearRequestsTitle">清空全部请求记录？</h2>
+    <p id="clearRequestsHint">所有日期的请求记录和模型统计都将被清空，包括当前筛选范围之外的记录。此操作无法撤销。正在进行的请求会继续运行，但不会再计入记录。</p>
+    <p id="clearRequestsError" class="note" role="alert" hidden></p>
+    <div class="actions">
+      <button class="button" id="cancelClearRequests" autofocus>取消</button>
+      <button class="button danger" id="confirmClearRequests">确认清空</button>
+    </div>
+  </div>
+</dialog>
 <dialog id="ccDialog" aria-labelledby="ccTitle">
   <form id="ccForm">
     <div class="dialogHeader">
@@ -396,6 +455,7 @@
 <script src="prices.js"></script>
 <script src="directory.js"></script>
 <script src="app.js"></script>
+<script src="requests.js"></script>
 <script src="cc-switch.js"></script>
 <script src="plugins.js"></script>
 <script src="model-details.js"></script>

@@ -66,6 +66,7 @@ const pages = {
   models: ['模型目录','按渠道或输出类型筛选可用模型。'],
   groups: ['路由分组','点击调用名即可复制，粘贴到应用的模型栏。'],
   connect: ['应用接入','通过快捷接入连接应用，也可以复制本机 API 地址手动配置。'],
+  requests: ['请求记录','按请求发起时间筛选。记录保存在本机，直到手动清空。'],
 };
 function mark(id) {
   const {mark:asset,mono} = lookup(id);
@@ -262,7 +263,7 @@ function go(target,reset=false) {
     if (btn.dataset.page===target) btn.setAttribute('aria-current','page');
     else btn.removeAttribute('aria-current');
   }
-  $('sync').hidden = page==='connect' || page==='groups' || page==='plugins';
+  $('sync').hidden = page!=='cloud' && page!=='models';
   $('addPlugin').hidden = page!=='plugins';
   $('newGroup').hidden = page!=='groups' || state.groupsReadOnly===true;
   render();
@@ -1019,6 +1020,8 @@ function render() {
   if (page==='plugins') pluginPage.render();
   if (page==='models') renderModels();
   if (page==='groups') renderGroups();
+  $('clearRequests').hidden = page!=='requests' || !online || !(state.hasRequests || state.requestHistoryWarning);
+  if (page==='requests') renderRequests();
   if (page==='connect') {
     $('localRoute').hidden=!sources().some(local);
     motion.text($('url'),online?state.baseURL:'等待网关启动');
@@ -1026,9 +1029,6 @@ function render() {
     $('localMode').setAttribute('aria-checked',String(state.localNoKey===true));
     motion.text($('authMode'),!online?'暂不可用':localChange?'切换中…':state.localNoKey?'本机免 Key':'需要网关 Key');
     motion.text($('connectNote'),!online?'':state.localNoKey?'同机应用可直接访问。客户端若要求 Key，可填 local。请勿转发免密端口。':'使用已配置的网关 Key，导入 Magpie 后需手动填写。');
-    const event=state.lastEvent;
-    const action={attempt:'请求中',attempt_failed:'尝试失败',completed:'已完成',quota_skipped:'跳过受限来源',stream_failed:'流式中断'};
-    motion.text($('event'),event?[time(event.at),action[event.type]||event.type,event.model||event.provider].join(' · '):'等待应用请求');
   }
 }
 $('copy').onclick=$('shortCopy').onclick=async({currentTarget})=>{
@@ -1122,7 +1122,7 @@ async function poll(afterSave=false) {
       if (localChange && (!ready() || !state.canToggleLocalNoKey || !!state.localNoKey===localChange.target)) {
         finishLocal(localChange,ready() && state.canToggleLocalNoKey?'':'网关状态已变化，请确认访问方式');
       } else render();
-    }
+    } else if (page==='requests') renderRequests(); // Refresh local calendar boundaries at midnight.
   } catch {
     if(seq!==latestPoll) return;
     last='';

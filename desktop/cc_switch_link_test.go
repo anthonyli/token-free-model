@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"net/url"
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -30,12 +31,20 @@ var ccSwitchTestApps = []struct{ id, name, format, path string }{
 	{"qoder", "", "", ""},
 }
 
+func ccSwitchTestAdditive(id string) bool {
+	switch id {
+	case "opencode", "openclaw", "hermes", "pi", "mcode", "kimi", "dsh", "omp", "copilot", "workbuddy", "zcode":
+		return true
+	}
+	return false
+}
+
 func ccSwitchTestState(address string) map[string]any {
 	var apps, order []any
 	for _, app := range ccSwitchTestApps {
 		order = append(order, app.id)
 		if app.format != "" {
-			apps = append(apps, map[string]any{"id": app.id, "name": app.name, "format": app.format})
+			apps = append(apps, map[string]any{"id": app.id, "name": app.name, "format": app.format, "additive": ccSwitchTestAdditive(app.id)})
 		}
 	}
 	return map[string]any{
@@ -68,7 +77,7 @@ func TestCCSwitchImportURL(t *testing.T) {
 			want := url.Values{
 				"resource": {"provider"}, "app": {app.id}, "name": {name}, "model": {group},
 				"endpoint": {root + app.path}, "apiFormat": {app.format}, "apiKey": {"tf-cc"},
-				"homepage": {"https://github.com/anthonyli/token-free-model"}, "enabled": {"false"},
+				"homepage": {"https://github.com/anthonyli/token-free-model"}, "enabled": {strconv.FormatBool(ccSwitchTestAdditive(app.id))},
 			}
 			switch app.id {
 			case "claude":
@@ -106,5 +115,20 @@ func TestCCSwitchImportURLRejectsInvalidInput(t *testing.T) {
 	for _, text := range []string{"", " ", "a\nb", "a\x00", "\xff", "a\u202eb", "group/${TOKEN}", "{env:KEY}", "{file:path}"} {
 		reject(address, "opencode", text, "TF")
 		reject(address, "codex", "auto", text)
+	}
+}
+
+func TestCCSwitchImportWithoutAdditiveFlagKeepsManualSwitch(t *testing.T) {
+	state := ccSwitchTestState("http://127.0.0.1:3426/v1")
+	for _, flag := range []any{nil, "true", 1} {
+		state["ccSwitchApps"] = []any{map[string]any{"id": "new-client", "format": "openai_chat", "additive": flag}}
+		link, err := ccSwitchImportURL(state, "new-client", "auto", "TF")
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(link)
+		if err != nil || u.Query().Get("enabled") != "false" {
+			t.Fatalf("unexpected automatic switch for flag %v", flag)
+		}
 	}
 }

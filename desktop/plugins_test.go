@@ -86,8 +86,8 @@ func TestPluginConcurrentLoginAndCancel(t *testing.T) {
 		if line := <-commands; !strings.HasPrefix(line, "plugin:2:") {
 			t.Fatal("cancel reused request ID")
 		}
-		g.finishPlugin("2", pluginReply{result: map[string]any{}})
-		g.finishPlugin("1", pluginReply{err: errors.New("已取消")})
+		g.finishCall("2", gatewayReply{result: map[string]any{}})
+		g.finishCall("1", gatewayReply{err: errors.New("已取消")})
 		if err := <-cancel; err != nil {
 			t.Fatal(err)
 		}
@@ -103,12 +103,12 @@ func TestPluginConcurrentLoginAndCancel(t *testing.T) {
 		<-commands
 		retry := request(`{"op":"list"}`)
 		<-commands
-		g.finishPlugin("3", pluginReply{err: errors.New("旧请求")})
-		g.finishPlugin("4", pluginReply{result: []any{}})
+		g.finishCall("3", gatewayReply{err: errors.New("旧请求")})
+		g.finishCall("4", gatewayReply{result: []any{}})
 		if err := <-retry; err != nil {
 			t.Fatal(err)
 		}
-		if len(g.pendingPlugins) != 0 {
+		if len(g.pendingCalls) != 0 {
 			t.Fatal("plugin waiters leaked")
 		}
 	})

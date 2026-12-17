@@ -7,18 +7,24 @@ import (
 	"slices"
 )
 
+type ccSwitchTarget struct {
+	format   string
+	additive bool
+}
+
 // Resolve against the private gateway snapshot, never an ID or protocol
 // supplied by the WebView alone. The same catalog validates saved routes.
-func ccSwitchFormat(state map[string]any, id string) string {
+func ccSwitchApp(state map[string]any, id string) ccSwitchTarget {
 	apps, _ := state["ccSwitchApps"].([]any)
 	for _, row := range apps {
 		app, _ := row.(map[string]any)
 		if app["id"] == id {
 			format, _ := app["format"].(string)
-			return format
+			additive, _ := app["additive"].(bool)
+			return ccSwitchTarget{format: format, additive: additive}
 		}
 	}
-	return ""
+	return ccSwitchTarget{}
 }
 
 type ccSwitchPreferences struct {
@@ -82,6 +88,6 @@ func ccSwitchAppIDs(state map[string]any, prefs ccSwitchPreferences) []string {
 				visible, set = prefs.Visible["claude_desktop"]
 			}
 		}
-		return set && !visible || ccSwitchFormat(state, id) == ""
+		return set && !visible || ccSwitchApp(state, id).format == ""
 	})
 }

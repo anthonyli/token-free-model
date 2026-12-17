@@ -22,6 +22,12 @@ const catalog = [
   ['qoder'],
 ];
 
+// CC Switch 4.0.55 uses "enabled" to add these providers alongside others.
+// For switching clients (including agy), keep immediate switching opt-in.
+const additive = new Set([
+  'opencode', 'openclaw', 'hermes', 'pi', 'mcode', 'kimi', 'dsh', 'omp', 'copilot', 'workbuddy', 'zcode',
+]);
+
 export const ccSwitchApps = catalog.filter(([, name]) => name)
-  .map(([id, name, format = 'openai_chat']) => ({ id, name, format }));
+  .map(([id, name, format = 'openai_chat']) => ({ id, name, format, additive: additive.has(id) }));
 export const ccSwitchOrder = catalog.map(([id]) => id);

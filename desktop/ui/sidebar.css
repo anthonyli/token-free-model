@@ -78,6 +78,7 @@ nav [data-page=plugins]{--tile:#f87427}
 nav [data-page=models]{--tile:#795adf}
 nav [data-page=groups]{--tile:#15a288}
 nav [data-page=connect]{--tile:#55647d}
+nav [data-page=requests]{--tile:#3577c8}
 nav button svg{
   width:21px;height:21px;border-radius:6px;padding:3px;
   background:linear-gradient(color-mix(in srgb,var(--tile),white 16%),var(--tile));
@@ -135,7 +136,7 @@ nav [data-page=connect] svg{stroke-width:2.65}
   :root{--bar-left:calc(var(--mygo-titlebar-inset-left,0px) + 10px);--bar-right:calc(var(--mygo-titlebar-inset-right,0px) + 8px)}
   .windowBar{--tools-width:94px;column-gap:2px}
   .windowTools{gap:1px}
-  .gatewayName{display:none}
+  .gatewayName,.navExtra{display:none}
   #state{gap:4px;padding:0 4px}
   nav button{font-size:var(--type-caption)}
 }

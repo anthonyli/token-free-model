@@ -15,7 +15,7 @@
 选择一种方式在 PageOn 项目中安装 SDK。无需全局安装 CLI。
 
 - 使用 npm 上的版本时，执行 `pnpm add token-free-model`。
-- 验证尚未发布的改动时，在 TF 根目录执行 `npm pack`，把生成的包放入 PageOn 的 `vendor/`，在 PageOn 项目中执行 `pnpm add ./vendor/token-free-model-0.0.2.tgz`。构建环境也要能读取这个包。
+- 验证尚未发布的改动时，在 TF 根目录执行 `npm pack`，把生成的包放入 PageOn 的 `vendor/`，在 PageOn 项目中执行 `pnpm add ./vendor/token-free-model-0.0.3.tgz`。构建环境也要能读取这个包。
 
 使用 Node.js 22.15+。在 Next.js 配置的 [serverExternalPackages](https://nextjs.org/docs/app/api-reference/config/next-config-js/serverExternalPackages) 中追加 `token-free-model`，保留原来的包，如 `linkedom`。调用路由使用 `export const runtime = 'nodejs'`。只从服务端模块导入 TF 和数据库管理客户端。
 

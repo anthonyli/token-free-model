@@ -54,7 +54,7 @@ function access({ apiKeyEnv, apiKeyEnvs, products }, env, host, desktop) {
 }
 
 // Programmatic servers share the CLI's defaults without installing process signal handlers.
-export async function startGatewayServer(config, { env = process.env, desktop = false, fetch, onEvent } = {}) {
+export async function startGatewayServer(config, { env = process.env, desktop = false, fetch, onEvent, onRequest } = {}) {
   if (config === undefined) ({ config, env } = loadWorkspace({ env, desktop }));
   else config = withQuotaFile(config, env);
   const { host, port } = serverAddress(config, env, desktop);
@@ -67,7 +67,7 @@ export async function startGatewayServer(config, { env = process.env, desktop = 
   try {
     const server = createGatewayServer(gateway, {
       apiKeys: auth.apiKeys, productKeys: auth.productKeys, localNoKey: auth.localNoKey,
-      allowedOrigins: settings.allowedOrigins, maxBodyBytes: settings.maxBodyBytes,
+      allowedOrigins: settings.allowedOrigins, maxBodyBytes: settings.maxBodyBytes, onRequest,
     });
     server.listen(port, host);
     await once(server, 'listening');

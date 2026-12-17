@@ -32,9 +32,9 @@ body{display:grid;grid-template-columns:var(--sidebar-width) minmax(0,1fr);grid-
 @supports(height:100dvh){body{height:100dvh}}
 ::selection{background:color-mix(in srgb,var(--brand) 23%,transparent)}
 input{caret-color:var(--brand)}
-#event,#formError,#updateHint,.inset,.note,.sourceDetail,.dialogHeader{overflow-wrap:anywhere}
+#formError,#updateHint,.inset,.note,.sourceDetail,.dialogHeader{overflow-wrap:anywhere}
 .tracked{overflow:clip;overflow-clip-margin:5px}
-.groupTitle,.modelLink,.sourceDetail,#event,#updateHint,#groupCount{font-variant-numeric:tabular-nums}
+.groupTitle,.modelLink,.sourceDetail,#updateHint,#groupCount{font-variant-numeric:tabular-nums}
 button,input,select{font:inherit;font-size:var(--type-control);color:inherit}
 button{padding:0;border:none;background:none;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
 button:disabled{opacity:.5;cursor:default}

@@ -39,6 +39,29 @@ function mockGateway({plugins=[],apps=[],directory}={}) {
       case 'Gateway.ProviderSettings':return {providers:{openrouter:{managed:true}}};
       case 'Gateway.Snapshot':return structuredClone(window.snapshot);
       case 'Gateway.ReadDocument':return '## 隐私政策\n正文\n'.repeat(100);
+      case 'Gateway.RequestHistory': {
+        const [until,page] = args;
+        const rows = window.historyRows.filter(row=>row.at>=data && row.at<until);
+        const groups = new Map();
+        for (const row of rows) {
+          const group=groups.get(row.model) || {model:row.model,count:0,ended:0,success:0,ms:0};
+          groups.set(row.model,group);
+          group.count++;
+          if(row.status==='pending') continue;
+          group.ended++;
+          if(row.status==='completed') group.success++;
+          group.ms+=row.durationMs;
+          for(const k of ['inputTokens','outputTokens']) if(row[k]!=null) group[k]=(group[k]||0)+row[k];
+        }
+        return {groups:[...groups.values()].sort((a,b)=>b.count-a.count),count:rows.length,
+          page,pages:Math.max(1,Math.ceil(rows.length/50)),requests:rows.slice((page-1)*50,page*50)};
+      }
+      case 'Gateway.ClearRequests':
+        if (window.rejectClear) throw Error('未能清空本机请求记录');
+        window.snapshot.hasRequests=false;
+        window.snapshot.requestRevision++;
+        window.historyRows=[];
+        return;
       case 'Gateway.CopyBaseURL':return;
       case 'Gateway.AddToMagpie':return new Promise(resolve=>{window.finishImport=resolve;});
       case 'Gateway.CCSwitchApps':return window.ccTargets??apps.map(item=>item.id);
@@ -95,7 +118,7 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
   };
   const check=async()=>{
     const overflow=await page.evaluate(()=>[...document.querySelectorAll(
-      'main,aside,.windowBar,.brand,#update,.windowTools,.barPanel,.gateway,nav,nav button,header,.actions,.source,.model,.groupTitle,.panel,dialog[open],#toast,#event,'+
+      'main,aside,.windowBar,.brand,#update,.windowTools,.barPanel,.gateway,nav,nav button,header,.actions,.source,.model,.groupTitle,.panel,dialog[open],#toast,#requestReport,'+
       '.pluginCard,.pluginName,.pluginTags,.packageLine,#pluginTools,.routeHead,.routeName,.routeMembers,#magpieGroupError,'+
       '.offer,.offerModels,.offerInfo,.offerScope,#directoryTools,#offerTypes,.priceNotice,.disabledPrice'
     )].filter(n=>n.clientWidth && n.scrollWidth>n.clientWidth+1).map(n=>n.id||n.className||n.tagName));
@@ -401,6 +424,77 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     assert.equal(await page.locator('#groupChoices input:checked').count(),2);
     await check();
     await page.keyboard.press('Escape');
+    await nav('requests');
+    assert.equal(await page.textContent('#heading'),'请求记录');
+    assert.ok(await page.isVisible('#requestsEmpty'));
+    assert.ok(await page.isHidden('#clearRequests'));
+    assert.ok(await page.isHidden('#sync'));
+    await click('#requestsConnect');
+    assert.ok(await page.isVisible('#connectPage'));
+    await page.evaluate(async()=>{
+      const at=Date.now();
+      window.snapshot.hasRequests=true;
+      window.snapshot.requestRevision=1;
+      const midnight = daysAgo=>{
+        const date=new Date(at);
+        date.setDate(date.getDate()-daysAgo);
+        return date.setHours(0,0,0,0);
+      };
+      const old = {requestedModel:'auto',model:'a/m',attempts:1,status:'completed',durationMs:200,inputTokens:1,outputTokens:2};
+      window.historyRows=[
+        {at,requestedModel:'group/写作',model:'a/m',attempts:2,status:'completed',durationMs:1500,inputTokens:1200,outputTokens:23},
+        {at,requestedModel:'auto',model:'a/m',attempts:1,status:'stream_failed',durationMs:500,inputTokens:50,outputTokens:0},
+        {at,requestedModel:'auto',model:'a/m',attempts:1,status:'pending'},
+        {at,requestedModel:'<img src=x>',attempts:0,status:'failed',durationMs:20},
+        ...Array.from({length:4},(_,i)=>({at,requestedModel:'test/'.repeat(100),model:'long/'.repeat(100)+i,
+          status:'completed',attempts:1,durationMs:10})),
+        ...[6,7,29,30].map(i=>({...old,at:midnight(i)})),
+        ...Array.from({length:50},()=>({...old,at:midnight(31)}))
+      ];
+      await poll();
+    });
+    await nav('requests');
+    assert.deepEqual(await page.locator('#requestSummary tr:first-child td').allTextContents(),['a/m','3','50%','1.00 s','1,250','23']);
+    assert.match(await page.textContent('#summaryCount'),/输入 1,250 Token · 输出 23 Token/);
+    assert.deepEqual(await page.locator('#requestDetails tr:nth-child(2) td:nth-last-child(-n+2)').allTextContents(),['50','0']);
+    assert.deepEqual(await page.locator('#requestDetails tr:nth-child(3) td:nth-last-child(-n+2)').allTextContents(),['—','—']);
+    assert.deepEqual(await page.locator('#requestSummary tr:nth-child(2) td:nth-last-child(-n+2)').allTextContents(),['—','—']);
+    assert.equal(await page.locator('#requestSummary tr').count(),5);
+    assert.equal(await page.locator('#requestDetails tr').count(),8);
+    assert.match(await page.locator('#requestDetails tr').first().textContent(),/group\/写作a\/m已完成2 次尝试1.50 s/);
+    assert.equal(await page.locator('#requestDetails img').count(),0);
+    await click('#toggleSummary');
+    assert.equal(await page.locator('#requestSummary tr').count(),6);
+    await check();
+    for(const [days,count,total] of [[7,9,'1,251'],[30,11,'1,253'],[0,62,'1,304']]) {
+      await click('#requestRange [data-days="'+days+'"]');
+      assert.equal(await page.textContent('#detailCount'),count+' 条');
+      assert.equal(await page.textContent('#requestSummary tr:first-child td:nth-child(5)'),total);
+      assert.ok((await page.textContent('#summaryCount')).includes(total+' Token'));
+    }
+    assert.equal(await page.locator('#requestDetails tr').count(),50);
+    await click('#nextRequests');
+    assert.equal(await page.locator('#requestDetails tr').count(),12);
+    assert.equal(await page.textContent('#requestPageNumber'),'2 / 2');
+    assert.equal(await page.textContent('#requestSummary tr:first-child td:nth-child(5)'),'1,304');
+    await check();
+    await click('#requestRange [data-days="1"]');
+    assert.equal(await page.locator('#requestDetails tr').count(),8);
+    assert.ok(await page.isHidden('#requestPager'));
+    await click('#clearRequests');
+    await check();
+    await click('#cancelClearRequests');
+    assert.equal(await page.locator('#requestDetails tr').count(),8);
+    await page.evaluate(()=>{ window.rejectClear=true; });
+    await click('#clearRequests');
+    await click('#confirmClearRequests');
+    await page.waitForSelector('#clearRequestsError');
+    assert.equal(await page.locator('#requestDetails tr').count(),8);
+    await page.evaluate(()=>{ window.rejectClear=false; });
+    await click('#confirmClearRequests');
+    await page.waitForSelector('#requestsEmpty');
+    assert.equal(await page.locator('#requestDetails tr,#requestSummary tr').count(),0);
+    assert.ok(await page.isHidden('#clearRequests'));
     await nav('connect');
     assert.ok(await page.isDisabled('#ccSwitch'));
     assert.ok(await page.isVisible('#ccAccess'));
@@ -408,7 +502,6 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     assert.equal(await page.isDisabled('#localMode'),true);
     await page.evaluate(async()=>{
       window.snapshot.localNoKey=true;
-      window.snapshot.lastEvent={type:'completed',at:1,model:'test/'.repeat(100)};
       await poll();
     });
     assert.equal(await page.getAttribute('#localMode','aria-checked'),'true');
@@ -426,12 +519,22 @@ async function scenario(browser,width,colorScheme,reducedMotion) {
     await click('#ccRetry');
     await page.waitForSelector('#ccModel:enabled');
     assert.deepEqual(await page.locator('#ccApp option').allTextContents(),ccSwitchApps.map(item=>item.name));
+    await page.selectOption('#ccApp','opencode');
+    assert.match(await page.innerText('#ccMode'),/默认添加到 OpenCode/);
+    assert.match(await page.innerText('#ccHint'),/tf-ccswitch-opencode/);
+    await click('#ccPin');
+    assert.match(await page.innerText('#ccMode'),/默认添加到 OpenCode/);
+    assert.ok(await page.isHidden('#ccHint'));
+    await click('#ccPin');
+    await page.selectOption('#ccApp','agy');
+    assert.match(await page.innerText('#ccMode'),/默认不切换/);
     await page.selectOption('#ccApp','dsh');
     assert.equal(await page.locator('#ccApp option:checked').innerText(),'DeepSeek Harness');
     await check();
     await page.selectOption('#ccApp','workbuddy');
     assert.match(await page.innerText('#ccHint'),/WorkBuddy/);
     await page.selectOption('#ccApp','codex');
+    assert.match(await page.innerText('#ccMode'),/默认不切换/);
     await page.selectOption('#ccModel',{index:3});
     await check();
     await page.selectOption('#ccModel','group/写作');
@@ -1114,7 +1217,7 @@ async function benchmark(browser) {
       main.scrollTop=500+i*12;
       if(i%10===5) {
         const start=performance.now();
-        window.snapshot.lastEvent={at:i,type:'completed'};
+        window.snapshot.requestRevision=i;
         await poll();
         void root.offsetHeight;
         times.push(performance.now()-start);

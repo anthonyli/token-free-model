@@ -70,7 +70,7 @@ function protocolError(protocol, error) {
   return { type: 'error', error: { type, message: errorBody(error).error.message } };
 }
 
-export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = new Map(), productKeys = new Map(), localNoKey = false, maxBodyBytes = 2 * 1024 * 1024, allowedOrigins = [] } = {}) {
+export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = new Map(), productKeys = new Map(), localNoKey = false, maxBodyBytes = 2 * 1024 * 1024, allowedOrigins = [], onRequest } = {}) {
   const values = [...(apiKey ? [apiKey] : []), ...apiKeys];
   const keyless = () => (typeof localNoKey === 'function' ? localNoKey() : localNoKey) === true;
   if ((!values.length && !keyless()) || values.some((key) => typeof key !== 'string' || key.length < 8 || /[\r\n]/.test(key))) {
@@ -101,6 +101,8 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
     request.once('aborted', disconnected);
     response.once('close', disconnected);
     let envelope;
+    let observation;
+    let outcome = 'failed';
     let backpressured = false;
     let protocol = 'chat';
     try {
@@ -162,7 +164,11 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
       }
       const body = await readBody(request, maxBodyBytes);
       if (controller.signal.aborted) return;
+      // Observe one authenticated model call, including retries and the full SSE stream.
+      try { observation = onRequest?.(body.model); } catch {}
       envelope = await gateway.request(protocol, body, {
+        onAttempt: observation?.attempt,
+        onUsage: observation?.usage,
         // Public format hint only. It never authorizes a request or
         // changes the rules for forwarded traffic and restricted keys.
         ccSwitch: local && token === 'tf-cc',
@@ -180,6 +186,7 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
       };
       if (!envelope.events) {
         sendResult(response, envelope, headers);
+        outcome = 'completed';
         return;
       }
       response.writeHead(200, {
@@ -198,8 +205,12 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
           backpressured = false;
         }
       }
-      if (!response.destroyed) response.end();
+      if (!response.destroyed) {
+        response.end();
+        outcome = 'completed';
+      }
     } catch (error) {
+      if (envelope?.events) outcome = 'stream_failed';
       if (response.destroyed || controller.signal.aborted) return;
       if (envelope?.signal?.aborted) error = envelope.signal.reason;
       if (backpressured) { response.destroy(); return; }
@@ -216,6 +227,7 @@ export function createGatewayHandler(gateway, { apiKey, apiKeys = [], grants = n
       envelope?.cancel?.();
       request.removeListener('aborted', disconnected);
       response.removeListener('close', disconnected);
+      try { observation?.finish(controller.signal.aborted ? 'cancelled' : outcome); } catch {}
     }
   };
 }

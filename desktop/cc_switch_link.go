@@ -4,13 +4,15 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
 func ccSwitchImportURL(state map[string]any, app, model, name string) (string, error) {
-	format := ccSwitchFormat(state, app)
+	target := ccSwitchApp(state, app)
+	format := target.format
 	if format == "" {
 		return "", errors.New("不支持的 CC Switch 应用")
 	}
@@ -42,7 +44,7 @@ func ccSwitchImportURL(state map[string]any, app, model, name string) (string, e
 		"apiFormat": {format},
 		"apiKey":    {"tf-cc"}, // Public marker for the local, keyless gateway.
 		"model":     {model},
-		"enabled":   {"false"},
+		"enabled":   {strconv.FormatBool(target.additive)},
 	}
 	switch app {
 	case "claude":
