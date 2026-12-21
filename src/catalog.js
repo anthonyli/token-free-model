@@ -40,8 +40,8 @@ export async function discoverModels(provider, getJSON, problems = new Map(), pa
     const curated = provider.kind === 'agnes' || provider.kind === 'curated';
     for (const item of body.data) {
       // Google's OpenAI catalog prefixes the ID, chat/completions uses the bare name.
-      const row = policy.planModel && item?.id === 'models/' + policy.planModel
-        ? { ...item, id: policy.planModel } : item;
+      const bare = typeof item?.id === 'string' && item.id.startsWith('models/') && item.id.slice(7);
+      const row = bare && policy.planModels?.has(bare) ? { ...item, id: bare } : item;
       const id = row?.id;
       if (typeof id !== 'string' || !id.trim() || id !== id.trim() || id.length > 512 || /[\r\n]/.test(id)) continue;
       if (curated && !allowed.has(id)) continue;

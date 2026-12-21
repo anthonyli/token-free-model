@@ -89,7 +89,7 @@ function setupDirectory() {
       }
       // Never copy a metered manual list into the public offer. A grant
       // describes its uses only. The separate model view shows account IDs.
-      const runtime=source && (['openrouter','kilo','nvidia'].includes(id) || (!source.allowance && (source.plugin || local(source))));
+      const runtime=source && (['openrouter','kilo','nvidia','gemini'].includes(id) || (!source.allowance && (source.plugin || local(source))));
       const ids=source?new Set([...enabledModels(source),...(source.catalogModels??[])]):new Set();
       if (runtime && ids.size) {
         const metadata=new Map(source.modelTypes?.map(m=>[m.id,m]));

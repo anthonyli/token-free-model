@@ -5,7 +5,7 @@ import { normalizeQuota } from './quota.js';
 import { normalizeEntitlements, noConflictingCharges } from './entitlements.js';
 import { freeSources, validateFreeSource } from './free-sources.js';
 import { configureFreeKey } from './free-keys.js';
-import { isGeminiAccount, providerPresets } from './channel-presets.js';
+import { googleModels, isGeminiAccount, providerPresets } from './channel-presets.js';
 import { normalizePricing, pricePolicy, pricing } from './pricing.js';
 import { pluginRoot, validatePackage } from './plugin-packages.js';
 import { resolve } from 'node:path';
@@ -154,7 +154,9 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
       if (previous && !isDeepStrictEqual(previous, quota)) bad(`额度组 ${quotaGroup} 不能配置不同的额度`);
       quotas.set(quotaGroup, quota);
     }
-    if (kind === 'allowance' && (!p.models?.length || !quota)) bad(`额度来源 ${p.id} 需要指定模型和额度限制`);
+    const google = isGeminiAccount(p) && p.models?.length > 1 &&
+      p.models.every(m => googleModels.has(m?.id ?? m));
+    if (kind === 'allowance' && (!p.models?.length || (!quota && !google))) bad(`额度来源 ${p.id} 需要指定模型和额度限制`);
     if (plugin?.useAllowance && (!p.models?.length || !quota || !(quota.totalRequests || quota.monthlyRequests || quota.dailyRequests))) {
       bad('使用插件账号额度必须明确指定 models 和 quota 请求次数上限');
     }
@@ -210,10 +212,21 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
         provider.discover = policy.source !== 'unavailable';
         // An extra price feed cannot replace the account's own plan check.
         if (kind === 'curated' && freeSources[p.id].credit && policy.source !== 'unavailable') policy.requirePlan = true;
-        if (isGeminiAccount(provider) && policy.source === 'catalog' &&
-            models.some(m => m.id === providerPresets.accounts.gemini.defaultModel)) {
-          policy.requirePlan = true;
-          policy.planModel = providerPresets.accounts.gemini.defaultModel;
+        if (isGeminiAccount(provider) && policy.source === 'catalog') {
+          const reviewed = models.filter(m => googleModels.has(m.id));
+          if (reviewed.length) {
+            policy.requirePlan = true;
+            policy.planModels = new Set(reviewed.map(m => m.id));
+            if (models.length > 1) {
+              provider.modelBudgets = new Map(reviewed.map(({ id }) => {
+                const { daily, rpm } = googleModels.get(id);
+                // Reuse the original Helium bucket after upgrading a desktop workspace.
+                const group = id === 'gemini-helium' && !quota ? quotaGroup : quotaGroup + '/' + id;
+                return [id, { quotaGroup: group, requestsPerMinute: rpm,
+                  quota: { dailyRequests: daily, timeZone: providerPresets.accounts.gemini.timeZone } }];
+              }));
+            }
+          }
         }
         if (policy.evidence === 'agnesPage' || policy.requirePlan || isGeminiAccount(provider)) configureFreeKey(provider, p);
       }

@@ -33,7 +33,7 @@
 | [Kilo](https://kilo.ai/docs/gateway/models-and-providers) | 桌面点击「启用」，或设置 `KILO_FREE=1` | 匿名调用，只接受明确的免费标志、免费 ID 和全零价格。部分模型会记录请求或用于训练，限非敏感测试 |
 | [NVIDIA Build](https://build.nvidia.com/explore/discover?modal=api-key) | NVIDIA_API_KEY 与 NVIDIA_TRIAL=1 | 只为测试环境开启。内置五个 Nemotron 试用模型，可通过 NVIDIA_MODELS 指定经核实的模型。要求官方返回免费证据，只有型号时停用 |
 | [豆包模型 · 火山方舟](https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk?lang=zh) | ARK_TRIAL=1、ARK_API_KEY、ARK_MODELS 和 ARK_DAILY 等请求预算 | 先在平台确认所选模型已启用[安心体验模式](https://docs.volcengine.com/docs/ark/free-tokens-only-mode?lang=zh)。开关只启用网关来源，无法改变平台计费。收到 429 SetLimitExceeded 时切换到下一组 |
-| [Gemini Helium](https://aistudio.google.com/docs/pricing#gemini-helium) | 填写免费项目的 `GEMINI_API_KEY`，核实后运行 `tfm free-key gemini confirm`。桌面端在「免费渠道 → Gemini」勾选确认即可 | 默认 `gemini-helium`，每分钟 5 次、每天 20 次。请按[项目限额](https://aistudio.google.com/rate-limit)调整 `GEMINI_DAILY` |
+| [Gemini 和 Gemma 4](https://aistudio.google.com/docs/pricing) | 桌面端在「免费渠道 → Gemini」填一个免费项目的 Key 并勾选确认。命令行设置 `GEMINI_API_KEY` 后运行 `tfm free-key gemini confirm` | 默认核验 10 个聊天型号，分别设置分钟和每日上限。实际额度见 [AI Studio](https://aistudio.google.com/rate-limit) |
 | [Groq](https://console.groq.com/docs/rate-limits)、[硅基流动](https://docs.siliconflow.cn/)、[魔搭](https://modelscope.cn/) | 参考 .env.example，分别填入 API_KEY、MODELS 和请求预算 | 手工名单仅限定范围，仍需通过官方价格核验 |
 | 自定义试用 | TRIAL_BASE_URL、TRIAL_API_KEY、TRIAL_MODELS 和至少一项预算 | 使用 OpenAI 兼容 Chat Completions 地址 |
 
@@ -45,11 +45,13 @@
 
 [NVIDIA 试用条款](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) 限制试用 API 和生成内容用于内部测试和评估。生产环境请关闭试用来源，单独确认其他来源的使用范围。不要向试用服务发送个人或机密数据。NVIDIA 预设采用 [Lightning](https://build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b)、[Super VL](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b)、[Ultra](https://build.nvidia.com/nvidia/nemotron-3-ultra-550b-a55b)、[Nano Omni](https://build.nvidia.com/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning) 和 [Bolt](https://build.nvidia.com/nvidia/nemotron-3.5-bolt-e4b) 的免费入口名单。官方 /models 缺少价格字段，上架不等于当前账号可用。
 
-### Gemini Helium 自动切换
+### Google 模型自动切换
 
 在 [AI Studio](https://aistudio.google.com/apikey) 选择未开启结算的免费项目。免费层输入和输出可能用于改进产品。TF 会核对 Google 价格页的标准输入、输出免费条目以及当前 Key 的模型目录。换 Key 后要重新确认，项目升级付费前请先撤销确认。
 
-应用选 `auto`，并启用至少一个其他可用的免费来源。默认单独配置 Helium 时，TF 在本地模型之后优先尝试它。达到本机上限或收到 Google 限流响应时，TF 会在输出开始前尝试其他符合要求的模型。明确的日额度耗尽会暂停到美国太平洋时间次日零点，分钟限流只会短暂冷却。指定 `gemini/gemini-helium` 会锁定模型。项目额度由所有 Key 共享，本机计数只覆盖这个工作区。
+应用选 `auto`。默认在本地模型之后优先尝试 Helium，再尝试 3.5 Flash-Lite、3.1 Flash-Lite 等。达到本机上限或收到 Google 限流响应时，TF 会在输出开始前尝试其他符合要求的模型，包括已启用的其他渠道。日额度用尽的型号会暂停到美国太平洋时间次日零点，分钟限流只会短暂冷却。指定 `gemini/gemini-helium` 会锁定模型。
+
+只想开放部分型号时，可设置 `GEMINI_MODELS=gemini-helium,gemini-3.5-flash-lite`。可用 `GEMINI_DAILY` 额外限制整个 Google 渠道的每日请求总数。项目额度由所有 Key 共享，本机计数只覆盖这个工作区。目录中列出的型号也可能受项目访问权限限制。
 
 ## 统一配置
 

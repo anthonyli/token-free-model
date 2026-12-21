@@ -115,6 +115,9 @@ func normalizeEntry(id string, p providerEntry) (providerEntry, error) {
 	}
 	p.Models = strings.TrimSpace(p.Models)
 	p.Daily = strings.TrimSpace(p.Daily)
+	if id == "gemini" && p.Models == "" && p.Daily == "" {
+		return p, nil
+	}
 	if !needsBudget(id) {
 		if p.Models != "" || p.Daily != "" {
 			return providerEntry{}, errors.New("此供应商由预设管理模型和预算")
@@ -227,7 +230,7 @@ func (env externalSettings) enabled(id string) bool {
 	if !env[prefix+"_API_KEY"] || (needsOptIn(id) && !env[prefix+"_TRIAL_ON"]) || (id == "cloudflare" && !env[prefix+"_ACCOUNT_ID"]) || ((id == "agnes" || id == "agnes-cn") && env[prefix+"_TRIAL"] && !env[prefix+"_TRIAL_ON"]) {
 		return false
 	}
-	return !needsBudget(id) || env[prefix+"_MODELS"] && (env[prefix+"_DAILY"] || env[prefix+"_MONTHLY"] || env[prefix+"_TOTAL"] || env[prefix+"_EXPIRES_AT"])
+	return id == "gemini" || !needsBudget(id) || env[prefix+"_MODELS"] && (env[prefix+"_DAILY"] || env[prefix+"_MONTHLY"] || env[prefix+"_TOTAL"] || env[prefix+"_EXPIRES_AT"])
 }
 
 const providersFile = "providers.local.json"

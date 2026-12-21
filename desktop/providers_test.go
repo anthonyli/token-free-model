@@ -61,8 +61,8 @@ func TestProviderValidation(t *testing.T) {
 			entry.AccountID = strings.Repeat("a", 32)
 		}
 		if needsBudget(id) {
-			if _, err := normalizeEntry(id, entry); err == nil {
-				t.Fatalf("%s accepted absent budget", id)
+			if _, err := normalizeEntry(id, entry); (err == nil) != (id == "gemini") {
+				t.Fatalf("%s unexpected validation for key-only settings: %v", id, err)
 			}
 			entry.Models = "a/model， b\nc"
 			entry.Daily = "05"

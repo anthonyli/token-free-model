@@ -106,13 +106,17 @@ function applyProviders(env, entries) {
     if (account ? !isCloudAccount(entry.accountId) || entry.accountId === key : entry.accountId !== undefined) invalid();
     if (!key || !/^[!-~]{1,4096}$/.test(key)) invalid();
     let ids;
-    if (capped) {
+    // v0.0.5 prefilled the single Helium model and 20 requests per day.
+    // Upgrade only that desktop default. Explicit environment limits stay intact.
+    const googleDefault = id === 'gemini' && ((!models && !entry.daily) ||
+      (['gemini-helium', 'models/gemini-helium'].includes(models) && entry.daily === '20'));
+    if (capped && !googleDefault) {
       if (!models || Buffer.byteLength(models) > 16384 || !/^\d+$/.test(entry.daily) ||
           !Number.isSafeInteger(Number(entry.daily)) || Number(entry.daily) < 1) invalid();
       ids = models.split(/[,，\r\n]+/).map(m => m.trim());
       if (ids.some(m => !m || m === key || Buffer.byteLength(m) > 512 || /[\s\p{Cc}]/u.test(m)) ||
           new Set(ids).size !== ids.length) invalid();
-    } else if (models || entry.daily) invalid();
+    } else if (!googleDefault && (models || entry.daily)) invalid();
     const prefix = envPrefix(id) + '_';
     const trial = id === 'ark' || id === 'nvidia' || id.startsWith('agnes') || Object.hasOwn(freeSources, id) || Object.hasOwn(accountSources, id);
     if (env[prefix + 'API_KEY'] || (account && env[prefix + 'ACCOUNT_ID']) || (capped && (env[prefix + 'MODELS'] || env[prefix + 'DAILY'])) ||
@@ -120,7 +124,7 @@ function applyProviders(env, entries) {
     env[prefix + 'API_KEY'] = key;
     if (trial) env[prefix + 'TRIAL'] = '1';
     if (account) env[prefix + 'ACCOUNT_ID'] = entry.accountId;
-    if (capped) {
+    if (capped && !googleDefault) {
       env[prefix + 'MODELS'] = ids.join(',');
       env[prefix + 'DAILY'] = entry.daily;
     }

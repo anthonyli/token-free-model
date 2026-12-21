@@ -22,7 +22,7 @@ import { matchesBuiltinGroup } from './builtin-groups.js';
 import { binaryType, invalidMedia, mediaRequest, mediaResponse, operationPath, operations, VideoJobs } from './media.js';
 import { modelDetail } from './model-details.js';
 import { classifyModel, isChatModel, isMediaModel } from './modalities.js';
-import { QuotaStore } from './quota.js';
+import { nextDailyReset, QuotaStore } from './quota.js';
 import { ProductUsage } from './product-usage.js';
 import { SharedReservation } from './shared-budget.js';
 import { isEntitled, isVerified } from './entitlements.js';
@@ -45,6 +45,10 @@ function noAvailableModel() {
 
 function capacityLimit(provider, state, now) {
   if (state.active >= provider.maxConcurrency) return { busy: true, retryAfterMs: 1000 };
+  return minuteLimit(provider, state, now);
+}
+
+function minuteLimit(provider, state, now) {
   if (provider.requestsPerMinute > 0) {
     state.requests = state.requests.filter(at => at > now - 60_000);
     if (state.requests.length >= provider.requestsPerMinute) {
@@ -109,6 +113,8 @@ async function readJSON(response, limit) {
 }
 
 function upstreamError(provider, status, payload, header, cooldownMs) {
+  // Google's OpenAI endpoint may wrap an error (including quota details) in an array.
+  if (provider.pricePolicy?.planModels && Array.isArray(payload) && payload.length === 1) payload = payload[0];
   const info = payload?.error ?? {};
   const codes = [info.code, info.type, info.status].filter((c) => typeof c === 'string').map((c) => c.toLowerCase());
   const plan = planFailure(provider, status, payload);
@@ -235,7 +241,10 @@ export class Gateway {
     // Retain active leases across an edit. Their release callbacks still
     // belong to this channel, even if the credentials have changed.
     const state = this.states.get(p.id) ?? { active: 0, requests: [] };
-    if (!state.provider || p.plugin || state.provider.apiKey !== p.apiKey || state.provider.baseURL !== p.baseURL) state.account = Symbol(p.id);
+    if (!state.provider || p.plugin || state.provider.apiKey !== p.apiKey || state.provider.baseURL !== p.baseURL) {
+      state.account = Symbol(p.id);
+      state.modelRequests = new Map();
+    }
     Object.assign(state, { provider: p, refreshing: null, nextDiscovery: 0, models: [], modelTypes: [], modelDetails: [],
       freeQuota: undefined, freeQuotaCheck: undefined, checkingBalance: false,
       eligible: [], mediaModels: [], lastRefreshError: null, lastRefreshAt: undefined, priceStatus: undefined, authRejected: false });
@@ -288,6 +297,7 @@ export class Gateway {
         previous?.freeKeyConfirmed !== next.freeKeyConfirmed) {
       this.cooldowns.delete(id);
       this.quotaFailures.delete(id);
+      for (const key of this.quotaFailures.keys()) if (key.startsWith(id + '/')) this.quotaFailures.delete(key);
       for (const key of this.modelCooldowns.keys()) if (key.startsWith(id + '/')) this.modelCooldowns.delete(key);
     }
     if (!next) {
@@ -313,7 +323,8 @@ export class Gateway {
     for (const model of [...models, ...mediaModels]) {
       const { id } = model;
       const publicID = `${provider.id}/${id}`;
-      this.entries.set(publicID, { ...model, directOnly: direct.has(id), types: types.get(id), details: details.get(id),
+      this.entries.set(publicID, { ...model, budget: provider.modelBudgets?.get(id),
+        directOnly: direct.has(id), types: types.get(id), details: details.get(id),
         provider, publicID, chat: chat.has(id), media: media.has(id) });
     }
   }
@@ -508,8 +519,21 @@ export class Gateway {
 
   // An authorization failure invalidates the account's review for products
   // even when the server's public catalog still lists the model as free.
-  #checkAuthFailure(provider, error) {
+  #checkAuthFailure(provider, error, model) {
     const state = this.states.get(provider.id);
+    if (error.planFailure === 'quota' && provider.modelBudgets && error.upstreamStatus !== 402) {
+      const budget = this.entries.get(model)?.budget;
+      if (budget && state?.provider.apiKey === provider.apiKey) {
+        const until = nextDailyReset(budget.quota.timeZone);
+        this.modelCooldowns.set(model, until);
+        try {
+          if (!this.sharedBudget) this.quotas.exhaustDaily(budget.quotaGroup, budget.quota);
+        } catch {
+          this.emit({ type: 'quota_persist_failed', provider: provider.id, model });
+        }
+      }
+      return;
+    }
     if (error.planFailure) {
       // A rate-limit edit can replace the provider while an old request
       // is running. An exhaustion signal still applies to that same account.
@@ -600,6 +624,15 @@ export class Gateway {
         modelDetails: state.modelDetails.map(detail => ({ ...detail })),
         quotaGroup: p.quotaGroup,
         quota: p.quota && (this.sharedBudget ? { shared: true } : this.quotas.status(p.quotaGroup, p.quota)),
+        ...(p.modelBudgets && { modelQuotas: Object.fromEntries([...p.modelBudgets].map(([id, budget]) => {
+          const now = Date.now();
+          const history = state.modelRequests.get(id);
+          const limit = history && minuteLimit(budget, history, now);
+          const until = Math.max(this.modelCooldowns.get(p.id + '/' + id) ?? 0, now + (limit?.retryAfterMs ?? 0));
+          return [id, { daily: budget.quota.dailyRequests, rpm: budget.requestsPerMinute,
+            ...(this.sharedBudget ? { shared: true } : this.quotas.status(budget.quotaGroup, budget.quota, now)),
+            cooldownUntil: until > now ? until : null }];
+        })) }),
         discoveredModels: [...state.models],
         modelTypes: state.modelTypes.map(({ id, inputs, outputs }) => ({ id, inputs: [...inputs], outputs: [...outputs] })),
         refreshError: state.lastRefreshError,
@@ -715,11 +748,28 @@ export class Gateway {
     if (rest > 0) return { retryAfterMs: rest };
     const limited = capacityLimit(p, state, now);
     if (limited) return limited;
+    const budget = entry.budget;
+    let history;
+    if (budget) {
+      history = state.modelRequests.get(entry.id) ?? { requests: [] };
+      state.modelRequests.set(entry.id, history);
+      const limit = minuteLimit(budget, history, now);
+      if (limit) return limit;
+      if (!this.sharedBudget) {
+        if (p.quota) {
+          const cap = this.quotas.status(p.quotaGroup, p.quota, now);
+          if (!cap.allowed) return { retryAfterMs: cap.retryAfterMs, reason: cap.reason };
+        }
+        const usage = this.quotas.reserve(budget.quotaGroup, budget.quota, now);
+        if (!usage.allowed) return { retryAfterMs: usage.retryAfterMs, reason: usage.reason, modelOnly: true };
+      }
+    }
     if (p.quota && !this.sharedBudget) {
       const budget = this.quotas.reserve(p.quotaGroup, p.quota, now);
       if (!budget.allowed) return { retryAfterMs: budget.retryAfterMs, reason: budget.reason };
     }
     state.active++;
+    history?.requests.push(now);
     if (p.requestsPerMinute > 0) state.requests.push(now);
     let released = false;
     return { release() { if (!released) { released = true; state.active--; } } };
@@ -727,13 +777,16 @@ export class Gateway {
 
   coolDown(provider, model, failure) {
     if (this.states.get(provider.id)?.provider !== provider) return 0;
-    const group = provider.quotaGroup;
-    const shared = [401, 402, 403, 429].includes(failure.upstreamStatus)
-      || quotaFailure(failure) || failure.code === 'upstream_connection_error' || failure.code === 'plugin_unavailable';
+    const perModel = this.entries.get(model)?.budget && quotaFailure(failure) && failure.upstreamStatus !== 402;
+    const group = perModel ? model : provider.quotaGroup;
+    const shared = !perModel && ([401, 402, 403, 429].includes(failure.upstreamStatus)
+      || quotaFailure(failure) || failure.code === 'upstream_connection_error' || failure.code === 'plugin_unavailable');
     const store = shared ? this.cooldowns : this.modelCooldowns;
     const key = shared ? group : model;
     const now = Date.now();
     let rest = failure.retryAfterMs || this.config.cooldownMs;
+    // A model in Google's catalog may be unavailable to this project.
+    if (provider.modelBudgets && failure.upstreamStatus === 404) rest = Math.max(rest, 3_600_000);
     if (failure.code === 'upstream_quota_exhausted' && !failure.retryAfterProvided) {
       // Repeated quota refusals without a reset hint should not probe every minute.
       const streak = Math.min((this.quotaFailures.get(group) ?? 0) + 1, 7);
@@ -870,7 +923,7 @@ export class Gateway {
         const current = this.entries.get(entry.publicID);
         if (!current?.free || !this.#permitted(current, product)) continue;
         const provider = current.provider;
-        if (exhausted.has(provider.quotaGroup)) continue;
+        if (exhausted.has(provider.quotaGroup) || exhausted.has(current.publicID)) continue;
         if (current !== entry && !this.#selection(body, type, product).entries.includes(current)) continue;
         if (ccSwitch && protocol === 'chat' && provider.kind === 'openrouter' &&
             (requestedModel === 'tf-ccswitch-opencode' || openCode) && repeatedOpenCodeShell(body)) {
@@ -926,12 +979,18 @@ export class Gateway {
           }
           if (lease.retryAfterMs) earliest = Math.min(earliest, lease.retryAfterMs);
           if (lease.reason) {
-            exhausted.add(provider.quotaGroup);
-            this.emit({ type: 'quota_skipped', requestID, provider: provider.id, reason: lease.reason });
+            exhausted.add(lease.modelOnly ? current.publicID : provider.quotaGroup);
+            this.emit({ type: 'quota_skipped', requestID, provider: provider.id, model: current.publicID, reason: lease.reason });
           }
           continue;
         }
         currentRelease = lease.release;
+        if (shared && current.budget && !await shared.upstream(current.budget)) {
+          exhausted.add(current.publicID);
+          currentRelease();
+          currentRelease = null;
+          continue;
+        }
         if (shared && provider.quota && !await shared.upstream(provider)) exhausted.add(provider.quotaGroup);
         const latest = this.entries.get(entry.publicID);
         if (exhausted.has(provider.quotaGroup) || !this.#permitted(latest, product) || (product && this.#stale(provider)) ||
@@ -980,6 +1039,7 @@ export class Gateway {
           checkAbort();
           if (this.states.get(provider.id)?.provider !== provider) return;
           this.quotaFailures.delete(provider.quotaGroup);
+          if (current.budget) this.quotaFailures.delete(current.publicID);
           if (type !== 'text' || outcome?.complete()) route?.commit?.(entry.publicID);
           this.emit({ type: 'completed', ...meta, usage });
         };
@@ -1119,7 +1179,7 @@ export class Gateway {
           dispose();
           const failure = error instanceof GatewayError ? error : attempt.signal.reason instanceof GatewayError ? attempt.signal.reason
             : new GatewayError(`服务商 ${provider.id} 连接失败`, { status: 502, code: 'upstream_connection_error', retryable: true, cause: error });
-          this.#checkAuthFailure(provider, failure);
+          this.#checkAuthFailure(provider, failure, entry.publicID);
           checkAbort();
           usageLease?.attemptFailed(failure);
           this.emit({ type: 'attempt_failed', ...meta, usage, code: failure.code, status: failure.status });
@@ -1136,7 +1196,7 @@ export class Gateway {
           }
           // An exhausted group should not consume the retry allowance of a
           // different account. Each group can be tried at most once for quota.
-          if (quotaFailure(failure)) exhausted.add(provider.quotaGroup);
+          if (quotaFailure(failure)) exhausted.add(current.budget && failure.upstreamStatus !== 402 ? current.publicID : provider.quotaGroup);
           else failures++;
           earliest = Math.min(earliest, rest);
           if (!auto) throw failure;
@@ -1173,7 +1233,7 @@ export class Gateway {
       }
       complete();
     } catch (error) {
-      this.#checkAuthFailure(provider, error);
+      this.#checkAuthFailure(provider, error, meta.model);
       usageLease?.attemptFailed(root.signal.reason ?? error);
       await cleanup(error);
       this.emit({ type: 'stream_failed', ...meta, code: error.code ?? 'upstream_stream_interrupted' });

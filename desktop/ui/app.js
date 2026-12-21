@@ -219,6 +219,7 @@ function problem(s,noModels='暂无可用模型') {
 }
 function budget(s) {
   if (s?.provider==='gemini' && s.freeQuota?.blocked) return '';
+  if (s?.modelQuotas && !s.quota) return '按型号计数，剩余额度见模型目录';
   const labels={dailyRequests:'今日',monthlyRequests:'本月',totalRequests:'累计'};
   const parts=Object.entries(s?.quota?.remaining||{}).map(([k,v])=>labels[k]+'剩余 '+v+' 次');
   if(s?.quota?.expiresAt) parts.push('到期 '+new Date(s.quota.expiresAt).toLocaleString('zh-CN'));
@@ -587,7 +588,9 @@ function modelAction(m) {
     return button('启用','modelLink',()=>openEditor(provider),'right');
   }
   if (m.active && source.refreshError) return retryButton(source);
-  const reason=problem(source);
+  const q=source.modelQuotas?.[m.id];
+  const reason=problem(source) || (q?.reason==='dailyRequests'?'今日额度已用完':
+    q?.cooldownUntil>Date.now()?'冷却至 '+time(q.cooldownUntil):q?.reason?'额度不可用':'');
   return element('span',m.active?(reason||'已启用'):'未启用',m.active?(reason?'warn':'avail'):'secondary');
 }
 function modelRow(m) {
@@ -596,6 +599,10 @@ function modelRow(m) {
   if (m.source.directOnly?.includes(m.id)) labels.push('仅指定调用');
   const name=element('div','','modelName'), vendor=modelVendor(m);
   name.append(element('code',provider+'/'+m.id));
+  const quota=m.source.modelQuotas?.[m.id];
+  if (quota?.remaining?.dailyRequests!=null) {
+    name.append(element('span','今日剩余 '+quota.remaining.dailyRequests+' / '+quota.daily+' 次 · 每分钟 '+quota.rpm+' 次','secondary'));
+  }
   if (vendor) name.append(element('span','厂商 · '+vendor,'secondary'));
   else if (m.detail.publisher) name.append(element('span','发布方 · '+m.detail.publisher,'secondary'));
   for (const check of m.checks) {
@@ -695,7 +702,7 @@ function renderModels() {
     updateSource(channel.firstElementChild,providerRow(providerFilter,true));
   }
   detailKey=detail;
-  const key=JSON.stringify([state.status,$('priceScope').value,visible.map(s=>[s.provider,s.catalogOnly,s.enabledModels,s.mediaModels,s.catalogModels,s.modelTypes,s.modelDetails,s.directOnly])]);
+  const key=JSON.stringify([state.status,$('priceScope').value,visible.map(s=>[s.provider,s.catalogOnly,s.enabledModels,s.mediaModels,s.catalogModels,s.modelTypes,s.modelDetails,s.directOnly,s.modelQuotas])]);
   const rebuild=catalogKey!==key;
   if (rebuild) {
     catalogKey=key;
@@ -850,7 +857,9 @@ function openEditor(id,remove=false) {
   enableKilo=kilo && (!source || source.catalogOnly===true);
   const readOnly=settings?.custom || acc.external;
   const fields=!kilo && !channel.anonymous && !remove && !readOnly;
-  const limited=fields && capped.includes(id);
+  const defaultGoogle=id==='gemini' && (!acc.models ||
+    (['gemini-helium','models/gemini-helium'].includes(acc.models) && acc.daily==='20'));
+  const limited=fields && capped.includes(id) && !defaultGoogle;
   hideKey();
   $('editorForm').reset();
   formError();
@@ -868,8 +877,8 @@ function openEditor(id,remove=false) {
   $('secret').required=fields && !acc.managed;
   secret.placeholder=acc.managed?'••••••••••••':'粘贴平台提供的 API Key';
   for(const field of ['modelsInput','daily']) $(field).required=limited;
-  $('modelsInput').value=limited?acc.models||channel.defaultModel||'':'';
-  $('daily').value=limited?acc.daily||channel.daily||'':'';
+  $('modelsInput').value=limited?acc.models||'':'';
+  $('daily').value=limited?acc.daily||'':'';
   freeKeyEdit=!remove && channel.freeKeyConsent && (fields || canConfirmKey(source)) ? {
     revision:canConfirmKey(source)?source.freeKeyRevision:'',
     confirmed:canConfirmKey(source) && source.freeKeyConfirmed,readOnly,acceptedInput:'',accountId:$('accountId').value,
@@ -926,7 +935,7 @@ $('editorForm').onsubmit=async e=>{
     if (id==='cloudflare' && (!/^[a-f0-9]{32}$/i.test($('accountId').value) || $('accountId').value===key)) {
       return formError('请填写 32 位 Cloudflare 账户 ID，与 API 令牌分开。');
     }
-    if (capped.includes(id)) {
+    if (capped.includes(id) && !$('allowance').hidden) {
       const ids=models.split(/[,，]/).map(s=>s.trim());
       if (ids.some(m=>!m||m.length>512||/\s/.test(m)||m===key) || new Set(ids).size!==ids.length) {
         return formError('请检查模型 ID，多个模型用逗号分隔，不可重复。');

@@ -95,6 +95,22 @@ export class QuotaStore {
     return this.#check(group, quota, nowMs, true);
   }
 
+  // The project may also have used its allowance outside this workspace.
+  // Record a daily refusal without touching monthly/total request counters.
+  exhaustDaily(group, quota, now = Date.now()) {
+    const period = periods(calendar(quota.timeZone), now).dailyRequests;
+    const used = quota.dailyRequests;
+    if (this.filePath) {
+      if (!this.db) this.#open();
+      this.db.prepare(`INSERT INTO quota_usage(group_id, period, used) VALUES (?, ?, ?)
+        ON CONFLICT(group_id, period) DO UPDATE SET used = MAX(used, excluded.used)`).run(group, period, used);
+    } else {
+      const usage = this.memory.get(group) ?? new Map();
+      usage.set(period, Math.max(used, usage.get(period) ?? 0));
+      this.memory.set(group, usage);
+    }
+  }
+
   // 产品请求数与其周期预算在同一事务中扣减。其余事件只增统计，不重复扣请求预算。
   record(group, metrics, quota) {
     if (!this.products) bad('仅产品用量支持统计');

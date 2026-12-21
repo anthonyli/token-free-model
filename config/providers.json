@@ -301,9 +301,18 @@
     "groq": {"baseURL": "https://api.groq.com/openai/v1", "timeZone": "UTC"},
     "gemini": {
       "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai",
-      "defaultModel": "gemini-helium",
-      "daily": 20,
-      "requestsPerMinute": 5,
+      "models": [
+        {"id": "gemini-helium", "title": "Gemini Helium", "rpm": 5, "daily": 20},
+        {"id": "gemini-3.5-flash-lite", "title": "Gemini 3.5 Flash-Lite", "rpm": 15, "daily": 500},
+        {"id": "gemini-3.1-flash-lite", "title": "Gemini 3.1 Flash-Lite", "rpm": 15, "daily": 500},
+        {"id": "gemini-3-flash-preview", "title": "Gemini 3 Flash Preview", "rpm": 5, "daily": 20},
+        {"id": "gemini-4-hydrogen", "title": "Gemini Hydrogen", "rpm": 5, "daily": 20},
+        {"id": "gemini-3.8-flash", "title": "Gemini 3.8 Flash", "rpm": 5, "daily": 20},
+        {"id": "gemini-3.6-flash", "title": "Gemini 3.6 Flash", "rpm": 5, "daily": 20},
+        {"id": "gemma-4-31b-it", "title": "Gemma 4", "rpm": 30, "daily": 14400},
+        {"id": "gemma-4-26b-a4b-it", "title": "Gemma 4", "rpm": 30, "daily": 14400},
+        {"id": "gemini-2.5-flash-lite", "title": "Gemini 2.5 Flash-Lite", "rpm": 10, "daily": 20}
+      ],
       "timeZone": "America/Los_Angeles"
     },
     "siliconflow": {"baseURL": "https://api.siliconflow.cn/v1", "timeZone": "Asia/Shanghai"},

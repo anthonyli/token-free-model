@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { googleModels } from '../src/channel-presets.js';
 import { createGateway } from '../src/gateway.js';
 import { loadWorkspace } from '../src/workspace.js';
 import { saveFreeKey } from '../src/free-keys.js';
@@ -38,13 +39,15 @@ function workspace(t, overrides = {}) {
       assert.equal(init.redirect, 'error');
       return new Response(mock.html);
     }
-    if (url.startsWith(api + '/')) assert.equal(key, 'Bearer ' + env.GEMINI_API_KEY);
+    if (url.startsWith(api + '/')) assert.equal(key, 'Bearer ' + (env.GEMINI_API_KEY ?? 'test-key'));
     else assert.equal(key, undefined);
     if (url === api + '/models') return Response.json({ data: mock.rows });
     if (url === 'https://backup.test/v1/models') return Response.json({ data: [{ id: 'other', free: true }] });
     const { model, stream } = JSON.parse(init.body);
     calls.push(model);
-    if (url === api + '/chat/completions' && mock.error) return Response.json({ error: mock.error }, { status: 429 });
+    if (url === api + '/chat/completions' && mock.error && (!mock.fail || model === mock.fail)) {
+      return Response.json(mock.wrap ? [{ error: mock.error }] : { error: mock.error }, { status: mock.error.code ?? 429 });
+    }
     if (stream) {
       const chunk = { choices: [{ index: 0, delta: { content: model }, finish_reason: 'stop' }] };
       return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', {
@@ -60,15 +63,15 @@ function workspace(t, overrides = {}) {
     t.after(() => g.close());
     return g;
   }
-  return { env, calls, mock, confirm, start };
+  return { env, calls, mock, confirm, start, load, root };
 }
 
 test('Gemini defaults, prefixed catalog and key-bound free tier approval', async t => {
   const entry = freeDirectory().providers.gemini;
-  assert.equal(entry.defaultModel, id);
-  assert.equal(entry.daily, 20);
+  const offer = freeDirectory().offers.find(offer => offer.provider === 'gemini');
+  assert.deepEqual(offer.models.text, [...googleModels.keys()]);
   assert.match(entry.freeKeyConsent, /免费层级/);
-  const w = workspace(t);
+  const w = workspace(t, { GEMINI_MODELS: id });
   const first = await w.start();
   assert.match(first.sources()[0].priceStatus.reason, /确认此密钥/);
   w.confirm();
@@ -81,7 +84,7 @@ test('Gemini defaults, prefixed catalog and key-bound free tier approval', async
 });
 
 test('Helium fails closed on missing or contradictory free-tier evidence', async t => {
-  const w = workspace(t);
+  const w = workspace(t, { GEMINI_MODELS: id });
   w.confirm();
   const g = await w.start();
   for (const bad of [html.replace('Free Tier', 'Paid Tier'), html.replace('Free of charge', '$1'),
@@ -112,7 +115,7 @@ test('auto falls back after local Helium budget, including after restart', async
 });
 
 test('Google daily 429 falls back on the same request and persists until Pacific midnight', async t => {
-  const w = workspace(t);
+  const w = workspace(t, { GEMINI_MODELS: id });
   w.confirm();
   w.mock.error = { code: 429, status: 'RESOURCE_EXHAUSTED', details: [
     { violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] },
@@ -127,7 +130,7 @@ test('Google daily 429 falls back on the same request and persists until Pacific
 });
 
 test('Google minute throttling switches without suspending the free key all day', async t => {
-  const w = workspace(t);
+  const w = workspace(t, { GEMINI_MODELS: id });
   w.confirm();
   w.mock.error = { status: 'RESOURCE_EXHAUSTED', message: 'Requests per minute' };
   const g = await w.start();
@@ -140,10 +143,123 @@ test('Google minute throttling switches without suspending the free key all day'
 });
 
 test('sixth request switches before sending to Google and leaves its daily budget intact', async t => {
-  const w = workspace(t);
+  const w = workspace(t, { GEMINI_MODELS: id });
   w.confirm();
   const g = await w.start();
   for (let i = 0; i < 6; i++) await g.chatCompletions(chat);
   assert.deepEqual(w.calls, [...Array(5).fill(id), 'other']);
   assert.equal(g.sources()[0].quota.remaining.dailyRequests, 15);
+});
+
+const lite = 'gemini-3.5-flash-lite';
+function allGoogle(t, env) {
+  const w = workspace(t, env);
+  w.mock.rows = [...googleModels.keys()].map(id => ({ id: 'models/' + id }));
+  w.mock.html = [...googleModels.values()].filter(m => !m.id.startsWith('gemma-')).map(m =>
+    html.replace('Gemini Helium', m.title).replaceAll(id, m.id)
+      .replace('Input price', m.id === 'gemini-2.5-flash-lite' ? 'Input price (text, image, video)' : 'Input price')
+  ).concat('## [Gemma 4](https://gemma.ai/models/gemma-4/model-card/) {#gemma-4}\n' +
+    html.slice(html.indexOf('<table>')).replace(' (including thinking tokens)', '')).join('\n');
+  return w;
+}
+
+test('one Google key enables ten vetted chat models with independent daily limits', async t => {
+  const w = allGoogle(t);
+  w.mock.rows.push({ id: 'models/gemini-4-neon', free: true });
+  assert.deepEqual((await w.start()).sources()[0].enabledModels, []);
+  w.confirm();
+  const g = await w.start();
+  const s = g.sources()[0];
+  assert.equal(s.enabledModels.length, 10);
+  assert.deepEqual(s.enabledModels, [...googleModels.keys()]);
+  assert.equal(s.modelQuotas[id].daily, 20);
+  assert.equal(s.modelQuotas['gemini-3.5-flash-lite'].daily, 500);
+  assert.equal(s.modelQuotas['gemma-4-31b-it'].daily, 14400);
+  assert.equal(s.modelQuotas['gemma-4-26b-a4b-it'].rpm, 30);
+  assert.ok(!s.quota);
+  w.mock.html = w.mock.html.replace('Free of charge', 'Paid').replace('Gemma 4]', 'New Gemma]');
+  await g.refreshModels();
+  assert.deepEqual(g.sources()[0].enabledModels, s.enabledModels.filter(m => m !== id && !m.startsWith('gemma-')));
+  w.env.GEMINI_API_KEY = 'changed';
+  assert.deepEqual((await w.start()).sources()[0].enabledModels, []);
+});
+
+test('key-only desktop and old defaults upgrade, preserving Helium spend and custom lists', async t => {
+  const w = allGoogle(t);
+  const dir = join(w.root, '.tfm');
+  mkdirSync(dir);
+  const key = w.env.GEMINI_API_KEY;
+  delete w.env.GEMINI_API_KEY;
+  const save = extra => writeFileSync(join(dir, 'providers.local.json'),
+    JSON.stringify({ gemini: { key, ...extra } }), { mode: 0o600 });
+  save({ models: 'models/' + id, daily: '20' });
+  w.confirm();
+  const g = await w.start();
+  assert.equal(g.sources()[0].enabledModels.length, 10);
+  await g.chatCompletions(chat);
+  save({});
+  assert.equal((await w.start()).sources()[0].modelQuotas[id].remaining.dailyRequests, 19);
+  save({ models: id, daily: '2' });
+  const single = (await w.start()).sources()[0];
+  assert.deepEqual(single.enabledModels, [id]);
+  assert.equal(single.quota.remaining.dailyRequests, 1);
+});
+
+test('a daily denial persists for just that Google model, minute limits advance within Google', async t => {
+  const w = allGoogle(t);
+  w.confirm();
+  w.mock.fail = id;
+  w.mock.wrap = true;
+  w.mock.error = { code: 429, status: 'RESOURCE_EXHAUSTED', details: [
+    { violations: [{ quotaMetric: 'generate_content_free_tier_requests_per_day' }] },
+  ] };
+  const g = await w.start();
+  await g.chatCompletions(chat);
+  assert.deepEqual(w.calls, [id, lite]);
+  assert.equal(g.sources()[0].modelQuotas[id].remaining.dailyRequests, 0);
+  assert.ok(!g.sources()[0].freeQuota.blocked);
+  const next = await w.start();
+  w.mock.fail = lite;
+  w.mock.error = { code: 429, message: 'RequestsPerMinute' };
+  await next.chatCompletions(chat);
+  assert.deepEqual(w.calls, [id, lite, lite, 'gemini-3.1-flash-lite']);
+  const status = next.sources()[0].modelQuotas;
+  assert.equal(status[lite].remaining.dailyRequests, 498);
+  assert.ok(status[lite].cooldownUntil > Date.now());
+  assert.equal(status[id].remaining.dailyRequests, 0);
+  assert.equal(status['gemini-3.1-flash-lite'].remaining.dailyRequests, 499);
+});
+
+test('local RPM and daily limits advance to another Google model, then a separate channel', async t => {
+  const w = allGoogle(t);
+  w.confirm();
+  const g = await w.start();
+  for (let i = 0; i < 6; i++) await g.chatCompletions(chat);
+  assert.deepEqual(w.calls, [...Array(5).fill(id), lite]);
+  for (const budget of g.config.providers[0].modelBudgets.values()) {
+    g.quotas.exhaustDaily(budget.quotaGroup, budget.quota);
+  }
+  await g.chatCompletions(chat);
+  assert.equal(w.calls.at(-1), 'other');
+});
+
+test('explicit Google account cap and pinned model are respected', async t => {
+  const w = allGoogle(t, { GEMINI_DAILY: '1' });
+  w.confirm();
+  const g = await w.start();
+  await g.chatCompletions({ ...chat, model: 'gemini/' + lite });
+  await g.chatCompletions(chat);
+  assert.deepEqual(w.calls, [lite, 'other']);
+});
+
+test('a catalog model denied to this project cools down without disabling the other models', async t => {
+  const w = allGoogle(t);
+  w.confirm();
+  w.mock.fail = id;
+  w.mock.error = { code: 404, status: 'NOT_FOUND' };
+  const g = await w.start();
+  await g.chatCompletions(chat);
+  await g.chatCompletions(chat);
+  assert.deepEqual(w.calls, [id, lite, lite]);
+  assert.ok(g.sources()[0].modelQuotas[id].cooldownUntil > Date.now() + 3_500_000);
 });

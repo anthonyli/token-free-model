@@ -1,3 +1,4 @@
+import { googleModels } from './channel-presets.js';
 import { channelConfig } from './channel-config.js';
 
 const { channels, conflicts, planConflicts, exhaustedCodes } = channelConfig('official-pages.json');
@@ -43,23 +44,39 @@ async function documentationBundle(source, html, getText) {
 
 // Google publishes several model sections and multiple price tables per model.
 // Never match a free cell from a different tier, operation or model.
-function geminiPage(source, body, models) {
-  const sections = visibleContent(body).split(/(?=^## )/m).filter(s => s.startsWith(source.proof[0] + '\n'));
-  const section = sections[0] ?? '';
-  const [intro, table] = section.split('<table>');
-  const failure = blocked('Google 官网未确认 Helium 标准接口在免费层级的输入和输出均免费。');
-  if (sections.length !== 1 || !intro.includes(source.proof[1]) || !/\nStandard\s*$/.test(intro) ||
-      !table?.includes('</table>') || /not available on the free tier|paid tier only/i.test(intro)) return failure;
+function googleFreeTable(source, sections, model) {
+  const { title, id } = model;
+  const gemma = title === 'Gemma 4';
+  const heading = gemma ? '## [Gemma 4](https://gemma.ai/models/gemma-4/model-card/) {#gemma-4}' :
+    '## ' + title + ' {#' + id + '}';
+  const matches = sections.filter(s => s.startsWith(heading + '\n'));
+  if (matches.length !== 1) return false;
+  const [intro, table] = matches[0].split('<table>');
+  if (!gemma && (!intro.includes('[`' + id + '`](/docs/models/' + id + ')') || !/\nStandard\s*$/.test(intro))) return false;
+  if (gemma && /\n(Batch|Flex|Priority)\s*$/.test(intro)) return false;
+  if (!table?.includes('</table>') || /not available on the free tier|paid tier only/i.test(intro)) return false;
   const text = table.split('</table>')[0];
   const rows = [...text.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(match =>
     [...match[1].matchAll(/<t([dh])>([\s\S]*?)<\/t\1>/g)].map(cell => cell[2].trim()));
-  if (rows[0]?.length !== 3 || rows[0][0] !== 'Feature' || rows[0][1] !== 'Free Tier' ||
-      !rows[0][2].startsWith('Paid Tier,')) return failure;
-  for (const name of ['Input price', 'Output price (including thinking tokens)']) {
-    const prices = rows.filter(row => row[0] === name);
-    if (prices.length !== 1 || prices[0].length !== 3 || prices[0][1] !== 'Free of charge') return failure;
+  const [tier, input, freeInput, output, freeOutput] = source.proof;
+  if (rows[0]?.length !== 3 || rows[0][0] !== 'Feature' || rows[0][1] !== tier ||
+      !rows[0][2].startsWith('Paid Tier,')) return false;
+  for (const [label, free] of [[input, freeInput], [output, freeOutput]]) {
+    const prices = rows.filter(row => row[0]?.startsWith(label));
+    const suffix = label === output ? (gemma ? '' : ' (including thinking tokens)') :
+      (id === 'gemini-2.5-flash-lite' ? ' (text, image, video)' : '');
+    if (prices.length !== 1 || prices[0].length !== 3 || prices[0][0] !== label + suffix || prices[0][1] !== free) return false;
   }
-  return planPage(source, pageText(section, 'html'), models?.filter(m => m.id === source.model));
+  const terms = pageText(matches[0], 'html').toLowerCase();
+  return !planConflicts.some(marker => terms.includes(marker));
+}
+
+function geminiPage(source, body, models) {
+  if (!models?.length) return blocked(source.reason);
+  const sections = visibleContent(body).split(/(?=^## )/m);
+  const ids = models.filter(({ id }) => googleModels.has(id) &&
+    googleFreeTable(source, sections, googleModels.get(id))).map(m => m.id);
+  return { ids, reason: 'Google 官网未确认该型号在免费层级的输入和输出均免费。' };
 }
 
 function planPage(source, text, models) {

@@ -709,13 +709,13 @@
       "id": "gemini",
       "checked": "2026-12-21",
       "name": "Gemini",
-      "offer": "Google AI Studio 免费层 · Gemini Helium",
-      "url": "https://aistudio.google.com/docs/pricing#gemini-helium",
+      "offer": "Google AI Studio 免费层 · Gemini 和 Gemma 4",
+      "url": "https://aistudio.google.com/docs/pricing",
       "note": "使用未启用结算的项目。免费层输入输出可能用于改进产品。",
       "credit": true,
       "type": "api",
-      "models": {"text": ["gemini-helium"]},
-      "connection": {"provider": "gemini", "access": "account", "detail": "填入免费项目的 API Key 并确认。使用 auto 时额度用完会切换其他可用模型。"}
+      "models": {"text": ["gemini-helium", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemma-4-31b-it", "gemma-4-26b-a4b-it", "gemini-2.5-flash-lite"]},
+      "connection": {"provider": "gemini", "access": "account", "detail": "填一个免费项目的 API Key 即可。使用 auto 时，当前型号限流或额度用完会自动切换。"}
     },
     {
       "id": "ark",

@@ -33,9 +33,8 @@ export function freeDirectory(now = Date.now()) {
       ({ ...offer, id, name, url, provider: id }));
   });
   const providers = {};
-  const gemini = providerPresets.accounts.gemini;
-  providers.gemini = { name: 'Gemini', capped: true, defaultModel: gemini.defaultModel, daily: gemini.daily,
-    hint: '默认使用 Gemini Helium。请按 AI Studio 项目额度调整每日上限。选择 auto 时用完自动切换。免费层输入输出可能用于改进产品。' };
+  providers.gemini = { name: 'Gemini', capped: true,
+    hint: '填入一个免费项目的 API Key，TF 会核对并启用可用的 Gemini 和 Gemma 4 模型。每个型号单独计数，使用 auto 时限流或用完会自动切换。免费层输入输出可能用于改进产品。' };
   for (const [id, item] of Object.entries({ ...accountSources, ...freeSources })) {
     providers[id] = { name: item.name, hint: item.hint, accountLabel: item.accountLabel, anonymous: item.anonymous,
       capped: Object.hasOwn(accountSources, id), models: item.models?.filter(m => offerEnd(m) > now), until: item.until };

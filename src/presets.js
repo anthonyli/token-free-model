@@ -1,7 +1,7 @@
 import { pricing } from './pricing.js';
 import { agnesProvider, agnesSites } from './agnes.js';
 import { freeSources } from './free-sources.js';
-import { accountSources, envPrefix, isCloudAccount, providerPresets } from './channel-presets.js';
+import { accountSources, envPrefix, googleModels, isCloudAccount, providerPresets } from './channel-presets.js';
 import { GatewayError } from './errors.js';
 
 const { cloud, accounts, local: localURLs, community } = providerPresets;
@@ -102,26 +102,32 @@ export function defaultConfig(env = process.env, { catalog = false, kilo = env.K
     const apiKeyEnv = prefix + '_API_KEY';
     if (!env[apiKeyEnv]) continue;
     let models = env[prefix + '_MODELS']?.split(',').map((m) => m.trim()).filter(Boolean);
-    if (!models?.length && source.defaultModel) models = [source.defaultModel];
-    if (!models?.length) continue;
     if (id === 'gemini') {
-      models = [...new Set(models.map(name => name === 'models/' + source.defaultModel ? source.defaultModel : name))];
+      models = models?.length ? [...new Set(models.map(name => {
+        const bare = name.replace(/^models\//, '');
+        return googleModels.has(bare) ? bare : name;
+      }))] : [...googleModels.keys()];
     }
-    const helium = id === 'gemini' && models.includes(source.defaultModel);
-    const quota = limits(env, prefix, source.timeZone ?? 'Asia/Shanghai') ??
-      (helium ? { timeZone: source.timeZone } : undefined);
-    if (helium) {
-      quota.dailyRequests ??= source.daily;
-      models = models.map(name => name === source.defaultModel ? {
-        id: name, inputs: ['text', 'image'], outputs: ['text'],
-        capabilities: { tools: true, json: true, code: true, reasoning: true },
-      } : name);
+    if (!models?.length) continue;
+    const google = id === 'gemini' && models.every(name => googleModels.has(name));
+    const single = google && models.length === 1 && googleModels.get(models[0]);
+    let quota = limits(env, prefix, source.timeZone ?? 'Asia/Shanghai');
+    if (single) {
+      quota ??= { timeZone: source.timeZone };
+      quota.dailyRequests ??= single.daily;
     }
-    if (!quota) {
+    if (!quota && !google) {
       throw new GatewayError(`请为 ${id} 配置 ${prefix}_DAILY、_MONTHLY、_TOTAL 或 _EXPIRES_AT`, { code: 'invalid_config' });
     }
+    if (id === 'gemini') models = models.map(name => {
+      if (!googleModels.has(name)) return name;
+      const gemma = name.startsWith('gemma-');
+      return { id: name, inputs: gemma ? ['text'] : ['text', 'image'], outputs: ['text'],
+        capabilities: gemma ? { tools: false, json: false } :
+          { tools: true, json: true, code: !name.includes('lite'), reasoning: true } };
+    });
     providers.push({ id, kind: 'allowance', baseURL: source.baseURL || env.TRIAL_BASE_URL, apiKeyEnv, quota,
-      priority: helium && models.length === 1 ? 15 : 50, requestsPerMinute: helium ? source.requestsPerMinute : undefined,
+      priority: google ? 15 : 50, requestsPerMinute: single?.rpm,
       // A grant covers metered models on one account only. Never silently
       // spend these new grants on auto or on another group's fallback.
       models: Object.hasOwn(accountSources, id) ? models.map(id => ({ id, directOnly: true, outputs: ['text'] })) : models });
