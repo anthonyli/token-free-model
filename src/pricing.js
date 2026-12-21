@@ -99,7 +99,8 @@ export function priceProblem(rule, row, envelope, page, confirmed = false) {
   }
   if (!noConflictingCharges(row)) return '官方返回非零价格、收费标记或冲突的计费信息。';
   if (!candidateID(rule, row.id)) return '型号不满足该渠道的免费 ID 规则。';
-  if (rule.source === 'page' || rule.evidence === 'agnesPage' || rule.requirePlan) {
+  const planModel = !!rule.planModel && rule.planModel === row.id;
+  if (rule.source === 'page' || rule.evidence === 'agnesPage' || (rule.requirePlan && (!rule.planModel || planModel))) {
     if (!page?.ids.includes(row.id)) {
       return page?.disabled?.[row.id] || page?.reason || '官网未确认此型号的全部计费项免费。';
     }
@@ -116,7 +117,7 @@ export function priceProblem(rule, row, envelope, page, confirmed = false) {
   if (rule.flag && row[rule.flag] !== true) return '官方未返回要求的免费标记。';
   if ('pricing' in row || rule.evidence === 'zero') {
     if (!zeroPrice(row.pricing)) return '官方缺少完整的输入和输出零价信息。';
-  } else if (rule.evidence !== 'agnesPage' && !flags.some(key => row[key] === true)) {
+  } else if (!planModel && rule.evidence !== 'agnesPage' && !flags.some(key => row[key] === true)) {
     return '官方目录只提供型号，未确认免费价格。';
   }
 }

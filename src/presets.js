@@ -101,13 +101,27 @@ export function defaultConfig(env = process.env, { catalog = false, kilo = env.K
     if ((source.requiresTrial || Object.hasOwn(accountSources, id)) && env[prefix + '_TRIAL'] !== '1') continue;
     const apiKeyEnv = prefix + '_API_KEY';
     if (!env[apiKeyEnv]) continue;
-    const models = env[prefix + '_MODELS']?.split(',').map((m) => m.trim()).filter(Boolean);
+    let models = env[prefix + '_MODELS']?.split(',').map((m) => m.trim()).filter(Boolean);
+    if (!models?.length && source.defaultModel) models = [source.defaultModel];
     if (!models?.length) continue;
-    const quota = limits(env, prefix, source.timeZone ?? 'Asia/Shanghai');
+    if (id === 'gemini') {
+      models = [...new Set(models.map(name => name === 'models/' + source.defaultModel ? source.defaultModel : name))];
+    }
+    const helium = id === 'gemini' && models.includes(source.defaultModel);
+    const quota = limits(env, prefix, source.timeZone ?? 'Asia/Shanghai') ??
+      (helium ? { timeZone: source.timeZone } : undefined);
+    if (helium) {
+      quota.dailyRequests ??= source.daily;
+      models = models.map(name => name === source.defaultModel ? {
+        id: name, inputs: ['text', 'image'], outputs: ['text'],
+        capabilities: { tools: true, json: true, code: true, reasoning: true },
+      } : name);
+    }
     if (!quota) {
       throw new GatewayError(`请为 ${id} 配置 ${prefix}_DAILY、_MONTHLY、_TOTAL 或 _EXPIRES_AT`, { code: 'invalid_config' });
     }
-    providers.push({ id, kind: 'allowance', baseURL: source.baseURL || env.TRIAL_BASE_URL, apiKeyEnv, quota, priority: 50,
+    providers.push({ id, kind: 'allowance', baseURL: source.baseURL || env.TRIAL_BASE_URL, apiKeyEnv, quota,
+      priority: helium && models.length === 1 ? 15 : 50, requestsPerMinute: helium ? source.requestsPerMinute : undefined,
       // A grant covers metered models on one account only. Never silently
       // spend these new grants on auto or on another group's fallback.
       models: Object.hasOwn(accountSources, id) ? models.map(id => ({ id, directOnly: true, outputs: ['text'] })) : models });

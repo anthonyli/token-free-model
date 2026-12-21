@@ -4,7 +4,7 @@ function setupDirectory() {
   const query=$('offerSearch'), access=$('offerAccess'), cost=$('offerCost'), types=$('offerTypes');
   const panel=$('providerList'), status=$('directoryStatus');
   const kinds={text:'文本',image:'图片',video:'视频',audio:'音频',other:'其他'};
-  const marks={agnes:'agnesai',bilibili:'bilibili-color',elevenlabs:'elevenlabs','agnes-cn':'agnesai','siliconflow-free':'siliconcloud-color',cloudflare:'cloudflare-color',
+  const marks={gemini:'gemini-color',agnes:'agnesai',bilibili:'bilibili-color',elevenlabs:'elevenlabs','agnes-cn':'agnesai','siliconflow-free':'siliconcloud-color',cloudflare:'cloudflare-color',
     qiniu:'qiniu-color',tokenhub:'tencentcloud-color',dashscope:'alibaba-color',mimo:'xiaomimimo'};
   const consent='我已核对当前账号的免费资格、有效期和超额停用设置。';
   let directory, selected='', lastKey, expiryTimer, agnesSite='agnes-cn';

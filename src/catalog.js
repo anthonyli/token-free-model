@@ -38,7 +38,10 @@ export async function discoverModels(provider, getJSON, problems = new Map(), pa
     if (!Array.isArray(body?.data) || body.error || body.success === false || !noConflictingCharges(body)) throw new Error('响应中缺少 data 模型列表');
     const catalog = new Map();
     const curated = provider.kind === 'agnes' || provider.kind === 'curated';
-    for (const row of body.data) {
+    for (const item of body.data) {
+      // Google's OpenAI catalog prefixes the ID, chat/completions uses the bare name.
+      const row = policy.planModel && item?.id === 'models/' + policy.planModel
+        ? { ...item, id: policy.planModel } : item;
       const id = row?.id;
       if (typeof id !== 'string' || !id.trim() || id !== id.trim() || id.length > 512 || /[\r\n]/.test(id)) continue;
       if (curated && !allowed.has(id)) continue;

@@ -5,6 +5,7 @@ import { normalizeQuota } from './quota.js';
 import { normalizeEntitlements, noConflictingCharges } from './entitlements.js';
 import { freeSources, validateFreeSource } from './free-sources.js';
 import { configureFreeKey } from './free-keys.js';
+import { isGeminiAccount, providerPresets } from './channel-presets.js';
 import { normalizePricing, pricePolicy, pricing } from './pricing.js';
 import { pluginRoot, validatePackage } from './plugin-packages.js';
 import { resolve } from 'node:path';
@@ -209,7 +210,12 @@ export function normalizeConfig(input, env = process.env, { allowEmptyProviders 
         provider.discover = policy.source !== 'unavailable';
         // An extra price feed cannot replace the account's own plan check.
         if (kind === 'curated' && freeSources[p.id].credit && policy.source !== 'unavailable') policy.requirePlan = true;
-        if (policy.evidence === 'agnesPage' || policy.requirePlan) configureFreeKey(provider, p);
+        if (isGeminiAccount(provider) && policy.source === 'catalog' &&
+            models.some(m => m.id === providerPresets.accounts.gemini.defaultModel)) {
+          policy.requirePlan = true;
+          policy.planModel = providerPresets.accounts.gemini.defaultModel;
+        }
+        if (policy.evidence === 'agnesPage' || policy.requirePlan || isGeminiAccount(provider)) configureFreeKey(provider, p);
       }
     }
     provider.entitlements = normalizeEntitlements(p.entitlements, provider);

@@ -15,6 +15,17 @@
     "paid", "charged", "charges", "charging", "billing", "no longer free", "free until", "trial end", "trial expire"
   ],
   "channels": {
+    "gemini": {
+      "url": "https://aistudio.google.com/docs/pricing.md",
+      "format": "markdown",
+      "model": "gemini-helium",
+      "proof": ["## Gemini Helium {#gemini-helium}", "[`gemini-helium`](/docs/models/gemini-helium)"],
+      "reason": "请在「免费渠道」确认此密钥对应未启用结算的 Google AI Studio 免费项目。",
+      "plan": {
+        "reset": "pacificDay",
+        "unavailable": "请求次数按本机记录统计，项目共享额度以 Google AI Studio 为准。"
+      }
+    },
     "bilibili": {
       "url": "https://raw.githubusercontent.com/bilibili/Index-Translate/main/README_zh.md",
       "format": "markdown",

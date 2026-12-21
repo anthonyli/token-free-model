@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readPrivateSettings, save } from './desktop-settings.js';
-import { providerPresets } from './channel-presets.js';
+import { isGeminiAccount, providerPresets } from './channel-presets.js';
 
 const file = 'free-keys.local.json';
 const directories = new WeakMap();
 const allowed = p => !p.catalogOnly && Object.hasOwn(providerPresets.freeKeyConsent, p.id) &&
-  p.kind === (Object.hasOwn(providerPresets.agnes.sites, p.id) ? 'agnes' : 'curated');
+  (p.id === 'gemini' ? isGeminiAccount(p) : p.kind === (Object.hasOwn(providerPresets.agnes.sites, p.id) ? 'agnes' : 'curated'));
 
 export function freeKeyHash(id, key, baseURL) {
   const hash = createHash('sha256').update(id).update('\0').update(key);

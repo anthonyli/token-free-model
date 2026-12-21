@@ -55,6 +55,11 @@ function untilReset(formatter, now, key, period) {
   return high - now;
 }
 
+export function nextDailyReset(timeZone, now = Date.now()) {
+  const formatter = calendar(timeZone);
+  return now + untilReset(formatter, now, 'dailyRequests', periods(formatter, now).dailyRequests);
+}
+
 export class QuotaStore {
   constructor(filePath, { products = false } = {}) {
     if (filePath !== undefined && (typeof filePath !== 'string' || !filePath.trim())) bad('额度存储路径无效');

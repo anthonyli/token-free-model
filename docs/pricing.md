@@ -24,6 +24,8 @@
 
 ## 确认免费套餐
 
+**Gemini Helium** 在配置 Key 后才查询 [Google 价格表](https://aistudio.google.com/docs/pricing#gemini-helium)。TF 对照 Helium 标准接口的免费档输入和输出两项，并检查官方模型目录。只接受未开通结算的免费项目，需在桌面端勾选确认或执行 `tfm free-key gemini confirm`。参见[自动切换说明](configuration.md#gemini-helium-自动切换)。
+
 另外五个渠道的官网只说明免费套餐或赠额。先在服务商控制台检查当前账号和密钥，确认额度足够、用完即停、不会转入付费。无法确认时请保持停用。**确认后仍须通过官网核价，TF 禁止付费回退。**
 
 | 渠道 ID | 确认前要检查的条件 |

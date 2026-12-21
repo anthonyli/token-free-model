@@ -208,6 +208,7 @@ function enabledModels(s) {
 }
 function problem(s,noModels='暂无可用模型') {
   if (syncing(s.provider)) return '正在同步…';
+  if (s.provider==='gemini' && s.freeQuota?.blocked && s.freeQuota.resetsAt>Date.now()) return '今日额度已用完';
   if (s.priceStatus?.reason || (s.priceStatus?.disabled?.length && !enabledModels(s).size)) return '核价停用';
   if (s.refreshError) return local(s)?'未连接':'同步失败';
   if (s.catalogOnly) return '未启用';
@@ -217,6 +218,7 @@ function problem(s,noModels='暂无可用模型') {
   return '';
 }
 function budget(s) {
+  if (s?.provider==='gemini' && s.freeQuota?.blocked) return '';
   const labels={dailyRequests:'今日',monthlyRequests:'本月',totalRequests:'累计'};
   const parts=Object.entries(s?.quota?.remaining||{}).map(([k,v])=>labels[k]+'剩余 '+v+' 次');
   if(s?.quota?.expiresAt) parts.push('到期 '+new Date(s.quota.expiresAt).toLocaleString('zh-CN'));
@@ -732,6 +734,10 @@ function replacementInput() {
   if (!freeKeyEdit || freeKeyEdit.readOnly) return '';
   const key=showingStored?'':secret.value.trim();
   const account=$('accountId').value;
+  if (editing==='gemini') {
+    const models=$('modelsInput').value.trim(), daily=$('daily').value;
+    if (key || models!==freeKeyEdit.models || daily!==freeKeyEdit.daily) return JSON.stringify([key,models,daily]);
+  }
   return (key || account!==freeKeyEdit.accountId)?account+'\0'+key:'';
 }
 function staleFreeKeyEdit() {
@@ -789,11 +795,14 @@ function resetConfirmation() {
   if (freeKeyEdit) {
     // Typing, pasting or filling a replacement never inherits a prior choice.
     freeKeyEdit.acceptedInput='';
-    confirmUse.checked=!replacementInput() && freeKeyEdit.confirmed;
+    const budgetOnly=editing==='gemini' && !secret.value.trim() && $('modelsInput').value.trim()===freeKeyEdit.models;
+    confirmUse.checked=(!replacementInput() || budgetOnly) && freeKeyEdit.confirmed;
+    if (confirmUse.checked) freeKeyEdit.acceptedInput=replacementInput();
     updateFreeKeyEdit();
   }
 }
 $('accountId').oninput=resetConfirmation;
+$('modelsInput').oninput=$('daily').oninput=resetConfirmation;
 secret.oninput=()=>{
   showingStored=false;
   revealRequest++;
@@ -859,11 +868,12 @@ function openEditor(id,remove=false) {
   $('secret').required=fields && !acc.managed;
   secret.placeholder=acc.managed?'••••••••••••':'粘贴平台提供的 API Key';
   for(const field of ['modelsInput','daily']) $(field).required=limited;
-  $('modelsInput').value=limited?acc.models||'':'';
-  $('daily').value=limited?acc.daily||'':'';
+  $('modelsInput').value=limited?acc.models||channel.defaultModel||'':'';
+  $('daily').value=limited?acc.daily||channel.daily||'':'';
   freeKeyEdit=!remove && channel.freeKeyConsent && (fields || canConfirmKey(source)) ? {
     revision:canConfirmKey(source)?source.freeKeyRevision:'',
-    confirmed:canConfirmKey(source) && source.freeKeyConfirmed,readOnly,acceptedInput:'',accountId:$('accountId').value
+    confirmed:canConfirmKey(source) && source.freeKeyConfirmed,readOnly,acceptedInput:'',accountId:$('accountId').value,
+    models:$('modelsInput').value,daily:$('daily').value
   } : null;
   const consent=channel.consent || (limited?'我已核实剩余赠额，并确认用完即停。':'');
   $('confirmLabel').hidden=!freeKeyEdit && (!fields || !consent);

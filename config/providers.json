@@ -1,5 +1,6 @@
 {
   "freeKeyConsent": {
+    "gemini": "我已确认此 Key 属于 Google AI Studio 免费层级项目，未启用付费结算。",
     "agnes": "我已核实这把密钥是默认用户的免费试用密钥，未使用付费套餐。",
     "agnes-cn": "我已核实这把密钥是默认用户的免费试用密钥，未使用付费套餐。",
     "rime": "我已核实账号为未绑卡的 Free 档，共享赠额足够，用完即停。",
@@ -300,6 +301,9 @@
     "groq": {"baseURL": "https://api.groq.com/openai/v1", "timeZone": "UTC"},
     "gemini": {
       "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "defaultModel": "gemini-helium",
+      "daily": 20,
+      "requestsPerMinute": 5,
       "timeZone": "America/Los_Angeles"
     },
     "siliconflow": {"baseURL": "https://api.siliconflow.cn/v1", "timeZone": "Asia/Shanghai"},

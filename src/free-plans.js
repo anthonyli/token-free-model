@@ -1,6 +1,7 @@
 import { pageSources, planExhaustedCodes } from './official-pages.js';
 import { suspendFreeKey } from './free-keys.js';
 import { isCloudAccount, providerPresets } from './channel-presets.js';
+import { nextDailyReset } from './quota.js';
 
 // Public pricing pages have no access to credentials. Only a validated,
 // connected preset can send an authenticated read on its own API origin.
@@ -11,7 +12,10 @@ export function freePlan(p) {
 const blocked = summary => ({ blocked: true, summary });
 const dayMs = 86_400_000;
 const dayEnd = now => (Math.floor(now / dayMs) + 1) * dayMs;
-const dailyStop = until => ({ ...blocked('今日免费额度已用尽，UTC 00:00 重置后重新核验。'), resetsAt: until });
+const dailyStop = (until, reset) => ({
+  ...blocked('今日免费额度已用尽，' + (reset === 'pacificDay' ? '美国太平洋时间' : 'UTC ') + '00:00 重置后重新核验。'),
+  resetsAt: until,
+});
 const exhausted = () => blocked('免费额度不足或已用尽，补充额度后请重新确认免费套餐。');
 const inactive = () => blocked('上游提示免费套餐失效或需要付费，请核对套餐和密钥后重新确认。');
 const unknownBalance = () => blocked('无法核实免费套餐和剩余字符额度，已暂停，等待下次同步。');
@@ -105,7 +109,7 @@ export async function syncFreeQuota(state, fetch, signal, readJSON) {
   if (!plan) return;
   const checkedAt = Date.now();
   const hold = p.freeKeyStop;
-  if (hold?.until > checkedAt) return state.freeQuota = dailyStop(hold.until);
+  if (hold?.until > checkedAt) return state.freeQuota = dailyStop(hold.until, plan.reset);
   if (!p.freeKeyConfirmed) {
     if (hold) return state.freeQuota = hold.stop === 'quota' ? exhausted() : inactive();
     return;
@@ -129,6 +133,15 @@ export function planFailure(provider, status, payload) {
   const codes = fields.flatMap(o => [o?.code, o?.type, o?.status])
     .filter(v => typeof v === 'string' || typeof v === 'number').map(v => String(v).toLowerCase());
   if (codes.some(c => plan.paidCodes?.includes(c) || plan.inactiveCodes?.includes(c))) return 'inactive';
+  if (plan.reset === 'pacificDay' && (status === 429 || codes.includes('429') || codes.includes('resource_exhausted'))) {
+    // Google uses RESOURCE_EXHAUSTED for both per-minute and per-day limits.
+    const error = payload?.error ?? payload;
+    const limits = (Array.isArray(error?.details) ? error.details : [])
+      .flatMap(d => Array.isArray(d?.violations) ? d.violations : [])
+      .flatMap(v => [v?.quotaId, v?.quotaMetric]);
+    if ([...limits, error?.message].some(s => typeof s === 'string' && /per[_ ]?day|\bdaily quota\b|\bRPD\b/i.test(s))) return 'quota';
+    return;
+  }
   if (status === 402 || codes.some(c => c === '402' || planExhaustedCodes.includes(c) || plan.quotaCodes?.includes(c))) {
     return 'quota';
   }
@@ -139,7 +152,10 @@ export function stopFreePlan(state, reason) {
   const plan = freePlan(state.provider);
   if (!plan || !state.provider.freeKeyConfirmed) return;
   if (reason === 'inactive') suspend(state, reason, inactive());
-  else if (plan.reset === 'utcDay') suspend(state, 'daily', dailyStop(dayEnd(Date.now())));
+  else if (plan.reset === 'pacificDay') {
+    const until = nextDailyReset(providerPresets.accounts.gemini.timeZone);
+    suspend(state, 'daily', dailyStop(until, plan.reset));
+  } else if (plan.reset === 'utcDay') suspend(state, 'daily', dailyStop(dayEnd(Date.now())));
   else if (plan.lookup === 'subscription') {
     state.freeQuotaCheck = undefined;
     state.freeQuota = { ...blocked('上游报告免费额度不足，等待重新核对订阅余量。'), checkedAt: Date.now() };

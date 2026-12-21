@@ -10,9 +10,13 @@ function blocked(reason) {
 
 // Retain visible text only. In particular, a stale hydration script or a deleted
 // paragraph must not resurrect a previous offer after a pricing page changes.
-function pageText(body, format) {
-  let text = body.replace(/<!--[\s\S]*?-->/g, ' ')
+function visibleContent(body) {
+  return body.replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(script|style|svg|noscript|template|del|s|strike)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+}
+
+function pageText(body, format) {
+  let text = visibleContent(body);
   if (format === 'html') text = text.replace(/<[^>]*>/g, ' ');
   else text = text.replace(/~~[^~]*~~/g, ' ');
   return text.replace(/&nbsp;|&#160;|&#xA0;/gi, ' ').replace(/\s+/g, ' ').trim();
@@ -35,6 +39,27 @@ async function documentationBundle(source, html, getText) {
   if (chunks.length !== 1) return;
   const body = await getText(new URL(chunks[0], root).href);
   if (body?.trim()) return { body, shell: html + '\n' + index };
+}
+
+// Google publishes several model sections and multiple price tables per model.
+// Never match a free cell from a different tier, operation or model.
+function geminiPage(source, body, models) {
+  const sections = visibleContent(body).split(/(?=^## )/m).filter(s => s.startsWith(source.proof[0] + '\n'));
+  const section = sections[0] ?? '';
+  const [intro, table] = section.split('<table>');
+  const failure = blocked('Google 官网未确认 Helium 标准接口在免费层级的输入和输出均免费。');
+  if (sections.length !== 1 || !intro.includes(source.proof[1]) || !/\nStandard\s*$/.test(intro) ||
+      !table?.includes('</table>') || /not available on the free tier|paid tier only/i.test(intro)) return failure;
+  const text = table.split('</table>')[0];
+  const rows = [...text.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(match =>
+    [...match[1].matchAll(/<t([dh])>([\s\S]*?)<\/t\1>/g)].map(cell => cell[2].trim()));
+  if (rows[0]?.length !== 3 || rows[0][0] !== 'Feature' || rows[0][1] !== 'Free Tier' ||
+      !rows[0][2].startsWith('Paid Tier,')) return failure;
+  for (const name of ['Input price', 'Output price (including thinking tokens)']) {
+    const prices = rows.filter(row => row[0] === name);
+    if (prices.length !== 1 || prices[0].length !== 3 || prices[0][1] !== 'Free of charge') return failure;
+  }
+  return planPage(source, pageText(section, 'html'), models?.filter(m => m.id === source.model));
 }
 
 function planPage(source, text, models) {
@@ -67,6 +92,7 @@ export async function readOfficialPage(id, source, getText, confirmedModels) {
   try {
     const body = await getText(source.url);
     if (!body?.trim()) return blocked('官网价格页未返回内容，无法核实免费。');
+    if (id === 'gemini') return geminiPage(source, body.replaceAll('\r\n', '\n'), confirmedModels);
     if (source.format === 'bundle') {
       const docs = await documentationBundle(source, body, getText);
       if (!docs) return blocked('官网动态文档结构已变化，无法读取当前价格说明。');

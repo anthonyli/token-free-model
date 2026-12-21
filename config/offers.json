@@ -707,14 +707,15 @@
     },
     {
       "id": "gemini",
+      "checked": "2026-12-21",
       "name": "Gemini",
-      "offer": "Google AI Studio 免费层",
-      "url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "offer": "Google AI Studio 免费层 · Gemini Helium",
+      "url": "https://aistudio.google.com/docs/pricing#gemini-helium",
       "note": "使用未启用结算的项目。免费层输入输出可能用于改进产品。",
       "credit": true,
       "type": "api",
-      "models": {"text": ["账号获赠额度内的对话模型"]},
-      "connection": {"provider": "gemini", "access": "account", "detail": "需指定有免费额度的模型和次数上限。"}
+      "models": {"text": ["gemini-helium"]},
+      "connection": {"provider": "gemini", "access": "account", "detail": "填入免费项目的 API Key 并确认。使用 auto 时额度用完会切换其他可用模型。"}
     },
     {
       "id": "ark",
