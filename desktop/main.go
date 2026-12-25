@@ -636,7 +636,12 @@ func supported(name, output string) bool {
 }
 
 func proxyEnv(ctx context.Context) []string {
-	skip := strings.Trim(os.Getenv("NO_PROXY")+","+os.Getenv("no_proxy"), ",")
+	// Environment names are case-insensitive on Windows.
+	skip := os.Getenv("NO_PROXY")
+	if lower := os.Getenv("no_proxy"); lower != skip {
+		skip += "," + lower
+	}
+	skip = strings.Trim(skip, ",")
 	skip = strings.TrimPrefix(skip+",127.0.0.1,localhost,::1", ",")
 	env := []string{"NODE_USE_ENV_PROXY=1", "NO_PROXY=" + skip, "no_proxy=" + skip}
 	if runtime.GOOS == "darwin" && os.Getenv("HTTPS_PROXY") == "" && os.Getenv("https_proxy") == "" {
