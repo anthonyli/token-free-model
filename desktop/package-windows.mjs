@@ -11,7 +11,8 @@ const portableOnly = process.argv.includes('--portable-only');
 const target = 'windows-amd64';
 const out = join(root, 'dist', 'installers', version);
 const base = 'TFM-' + version + '-' + target;
-const node = 'node-v22.23.5-win-x64';
+const nodeVersion = 'v22.23.5';
+const node = 'node-' + nodeVersion + '-win-x64';
 const checksum = '4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3';
 const run = (program, args, cwd, env = process.env) => execFileSync(program, args, { cwd, env, stdio: 'inherit' });
 
@@ -37,7 +38,7 @@ try {
   const archive = process.env.TFM_WINDOWS_NODE_ZIP ? resolve(process.env.TFM_WINDOWS_NODE_ZIP) : join(stage, 'node.zip');
   if (!process.env.TFM_WINDOWS_NODE_ZIP) {
     run('curl', ['-fsSL', '--retry', '3', '--max-time', '180', '-o', archive,
-      'https://nodejs.org/dist/v22.23.5/' + node + '.zip'], stage);
+      'https://nodejs.org/dist/' + nodeVersion + '/' + node + '.zip'], stage);
   }
   if (createHash('sha256').update(readFileSync(archive)).digest('hex') !== checksum) {
     throw new Error('Node.js ZIP does not match the pinned SHA-256');
