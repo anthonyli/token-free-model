@@ -100,6 +100,48 @@ function mockGateway({plugins=[],apps=[],directory}={}) {
   }};
 }
 
+async function checkModelLimits() {
+  const ids=['qwen/chat-1','qwen/chat-3'];
+  const source={provider:'openrouter',enabledModels:ids,catalogModels:['qwen/unused'],
+    modelTypes:ids.map(id=>({id,outputs:['text']}))};
+  snapshot.sources=[source];
+  await poll();
+  go('models',true);
+  const results=[];
+  for (const query of ['', 'qwen/chat-1']) {
+    $('query').value=query;
+    filterModels();
+    for (const [quota,provider] of [
+      [{},null],[{reason:'dailyRequests'},null],[{cooldownUntil:Date.now()+60000},null],
+      [{cooldownUntil:Date.now()-1},null],[{},{allowed:false}],[{},null]
+    ]) {
+      source.modelQuotas={[ids[0]]:quota};
+      source.quota=provider;
+      await poll();
+      const rows=[...$('modelList').children];
+      results.push([rows.length,rows[0].children[3].textContent.split('至')[0],$('availableCount').textContent]);
+    }
+  }
+  return results;
+}
+
+async function modelLimits(browser) {
+  const page=await browser.newPage({offline:true});
+  await page.addInitScript(mockGateway,{directory:freeDirectory()});
+  await page.goto(url);
+  await page.waitForFunction(()=>!document.getElementById('checkScope').hidden);
+  const results=await page.evaluate(checkModelLimits);
+  const expected=[];
+  for (const [size,active] of [[3,2],[1,1]]) {
+    for (const [label,count] of [['已启用',active],['今日额度已用完',active-1],['冷却',active-1],
+      ['已启用',active],['额度已用完',0],['已启用',active]]) {
+      expected.push([size,label,count+' 个已启用且未受限 · 1 个上次实测可用']);
+    }
+  }
+  assert.deepEqual(results,expected);
+  await page.close();
+}
+
 async function scenario(browser,width,colorScheme,reducedMotion) {
   const page=await browser.newPage({viewport:{width,height:width<500?640:800},colorScheme,reducedMotion,
     hasTouch:width<500,offline:true});
@@ -1252,6 +1294,7 @@ async function benchmark(browser) {
 
 const browser=await chromium.launch();
 try {
+  await modelLimits(browser);
   await pluginLogin(browser,false);
   await pluginLogin(browser,true);
   await workBuddyLogin(browser);

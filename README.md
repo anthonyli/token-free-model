@@ -16,18 +16,20 @@
 
 桌面端目前仅支持 macOS。命令行、SDK 和 HTTP 服务均可独立使用，无需安装桌面端。CLI 和 SDK 在同一个 npm 包里，需要 **Node.js 22.15+**。
 
+npm 上的 `latest` 可能落后于 GitHub。请从 [最新正式版](https://github.com/anthonyli/token-free-model/releases/latest) 下载 `token-free-model-版本号.tgz`。下面以已验证的 v0.0.6 为例，请按实际文件名替换版本号。
+
 | 你想做什么 | 安装方式 | 怎么调用 |
 | --- | --- | --- |
 | 在 Mac 上用图形界面管理模型 | [安装桌面端](#macos-桌面端) | 在「应用接入」复制地址，或将 TF 导入 Magpie 或 CC Switch |
-| 从命令行启动本机网关 | `npm install -g token-free-model` | 运行 `tfm start`，让已有 AI 客户端连接本机 API |
-| 给 Node.js 或 Next.js 后端加上模型切换 | `npm install token-free-model` | 在服务端调用 `createGateway()`，无需另开端口 |
+| 从命令行启动本机网关 | `npm install -g ./token-free-model-0.0.6.tgz` | 运行 `tfm start`，让已有 AI 客户端连接本机 API |
+| 给 Node.js 或 Next.js 后端加上模型切换 | `npm install ./token-free-model-0.0.6.tgz` | 在服务端调用 `createGateway()`，无需另开端口 |
 | 让多个应用共用 HTTP 服务 | [独立部署](docs/server-plan.md) 或 [Docker](deploy/README.md) | 按产品分配密钥、模型权限和用量上限 |
 
 ## macOS 桌面端
 
 1. 确认系统为 **macOS 13.0 Ventura 或更高版本**，安装 **Node.js 22.15+** 或 Bun 1.4.5+。
 2. 在 [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) 查找适合这台 Mac 的 `.dmg`。Apple 芯片选 `arm64`，Intel 芯片选 `amd64`。打开磁盘映像，把 TF 拖入「应用程序」后启动。若暂无匹配的安装包，可按[桌面端指南](docs/desktop.md)从源码构建。
-3. 在「免费渠道」选择服务商。以 OpenRouter 为例，点「填入 Key」，粘贴密钥后选「保存并启用」，再到「模型目录」查看可用模型。要在额度用尽时自动切换，请启用至少两个能处理同类任务、额度独立的来源。
+3. 在「免费渠道」选择服务商。以 OpenRouter 为例，点「填入 Key」，粘贴密钥后选「保存并启用」，再到「模型目录」查看可用模型。使用 `auto` 时，一个符合免费层条件的 Google AI Studio Key 就能在同项目下切换型号。某个型号限流或额度用完时，TF 可在输出开始前尝试另一个有可用额度、能处理同类任务的型号。要跨服务商切换，再启用一个有独立额度、能处理同类任务的渠道。
 4. 保持 TF 运行，在「应用接入」复制本机 API 地址，粘贴到兼容 OpenAI 的客户端，把模型名设为 `auto`。也可以[将 TF 导入 Magpie](docs/desktop.md#添加到-magpie) 或[通过 CC Switch 接入 WorkBuddy 等应用](docs/desktop.md#接入-cc-switch)。
 
 桌面端不会自动探测本地推理服务。使用 Ollama 或 LM Studio 时，请按[配置指南](docs/configuration.md)设置服务地址。
@@ -36,8 +38,10 @@
 
 ### 1. 安装并查看免费渠道
 
+在下载 TGZ 的目录执行以下命令。
+
 ```sh
-npm install -g token-free-model
+npm install -g ./token-free-model-0.0.6.tgz
 tfm offers
 ```
 
@@ -85,7 +89,7 @@ curl -i http://127.0.0.1:3426/v1/chat/completions \
 
 ## Node.js SDK
 
-在应用目录执行 `npm install token-free-model`，使用 pnpm 时执行 `pnpm add token-free-model`。把下面的代码保存为 `chat.mjs`。
+把下载的 TGZ 放到应用目录，在该目录执行 `npm install ./token-free-model-0.0.6.tgz` 或 `pnpm add ./token-free-model-0.0.6.tgz`。把下面的代码保存为 `chat.mjs`。
 
 ```js
 import { createGateway } from 'token-free-model';

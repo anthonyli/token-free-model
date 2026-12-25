@@ -106,10 +106,9 @@ function applyProviders(env, entries) {
     if (account ? !isCloudAccount(entry.accountId) || entry.accountId === key : entry.accountId !== undefined) invalid();
     if (!key || !/^[!-~]{1,4096}$/.test(key)) invalid();
     let ids;
-    // v0.0.5 prefilled the single Helium model and 20 requests per day.
-    // Upgrade only that desktop default. Explicit environment limits stay intact.
-    const googleDefault = id === 'gemini' && ((!models && !entry.daily) ||
-      (['gemini-helium', 'models/gemini-helium'].includes(models) && entry.daily === '20'));
+    // Older clients also allowed users to choose the prefilled Helium/20
+    // values explicitly. Only key-only records opt into the full catalog.
+    const googleDefault = id === 'gemini' && !models && !entry.daily;
     if (capped && !googleDefault) {
       if (!models || Buffer.byteLength(models) > 16384 || !/^\d+$/.test(entry.daily) ||
           !Number.isSafeInteger(Number(entry.daily)) || Number(entry.daily) < 1) invalid();

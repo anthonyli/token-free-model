@@ -184,7 +184,7 @@ test('one Google key enables ten vetted chat models with independent daily limit
   assert.deepEqual((await w.start()).sources()[0].enabledModels, []);
 });
 
-test('key-only desktop and old defaults upgrade, preserving Helium spend and custom lists', async t => {
+test('desktop preserves saved Helium limits, key-only records share previous usage', async t => {
   const w = allGoogle(t);
   const dir = join(w.root, '.tfm');
   mkdirSync(dir);
@@ -195,14 +195,25 @@ test('key-only desktop and old defaults upgrade, preserving Helium spend and cus
   save({ models: 'models/' + id, daily: '20' });
   w.confirm();
   const g = await w.start();
-  assert.equal(g.sources()[0].enabledModels.length, 10);
+  assert.deepEqual(g.sources()[0].enabledModels, [id]);
+  assert.equal(g.sources()[0].quota.remaining.dailyRequests, 20);
   await g.chatCompletions(chat);
+  save({ models: id, daily: '20' });
+  const saved = (await w.start()).sources()[0];
+  assert.deepEqual(saved.enabledModels, [id]);
+  assert.equal(saved.quota.remaining.dailyRequests, 19);
   save({});
-  assert.equal((await w.start()).sources()[0].modelQuotas[id].remaining.dailyRequests, 19);
+  const defaults = (await w.start()).sources()[0];
+  assert.deepEqual(defaults.enabledModels, [...googleModels.keys()]);
+  assert.equal(defaults.modelQuotas[id].remaining.dailyRequests, 19);
   save({ models: id, daily: '2' });
   const single = (await w.start()).sources()[0];
   assert.deepEqual(single.enabledModels, [id]);
   assert.equal(single.quota.remaining.dailyRequests, 1);
+  Object.assign(w.env, { GEMINI_API_KEY: key, GEMINI_MODELS: id, GEMINI_DAILY: '20' });
+  const external = (await w.start()).sources()[0];
+  assert.deepEqual(external.enabledModels, [id]);
+  assert.equal(external.quota.remaining.dailyRequests, 19);
 });
 
 test('a daily denial persists for just that Google model, minute limits advance within Google', async t => {

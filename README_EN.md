@@ -16,18 +16,20 @@ Connect your AI app to TF and set the model to `auto`. If a provider runs out of
 
 The desktop app currently supports macOS only. You can use the CLI, SDK, or HTTP server independently without installing the desktop app. The CLI and SDK ship in the same npm package and require **Node.js 22.15+**.
 
+The npm `latest` tag can lag behind GitHub. Download `token-free-model-X.Y.Z.tgz` from the [latest stable release](https://github.com/anthonyli/token-free-model/releases/latest). The examples use the verified v0.0.6 archive. Substitute the filename you downloaded.
+
 | Goal | Installation | How it works |
 | --- | --- | --- |
 | Manage models visually on a Mac | [Install the desktop app](#macos-app) | Copy the API address or import TF into Magpie or CC Switch. |
-| Start a local gateway from the command line | `npm install -g token-free-model` | Run `tfm start` and point your AI client at the local API. |
-| Add model failover to a Node.js or Next.js backend | `npm install token-free-model` | Call `createGateway()` on the server. No extra port is needed. |
+| Start a local gateway from the command line | `npm install -g ./token-free-model-0.0.6.tgz` | Run `tfm start` and point your AI client at the local API. |
+| Add model failover to a Node.js or Next.js backend | `npm install ./token-free-model-0.0.6.tgz` | Call `createGateway()` on the server. No extra port is needed. |
 | Share an HTTP server across apps | [Standalone server](docs/server-plan.md) or [Docker](deploy/README.md) | Give each product its own key, model permissions, and usage limits. |
 
 ## macOS app
 
 1. On **macOS 13.0 Ventura or later**, install **Node.js 22.15+** or Bun 1.4.5+.
 2. Check [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) for a `.dmg` matching your Mac. Choose `arm64` for Apple silicon or `amd64` for Intel. Open the disk image, drag TF into Applications, and launch it. If there's no matching installer, follow the [desktop guide](docs/desktop.md) to build from source.
-3. Choose a provider under **免费渠道** (Free Providers). For example, find OpenRouter, click **填入 Key** (Enter Key), paste your key, and select **保存并启用** (Save and Enable). Check **模型目录** (Model Catalog) for available models. For automatic failover when a quota runs out, enable at least two providers that support the same task and have separate quotas.
+3. Choose a provider under **免费渠道** (Free Providers). For example, find OpenRouter, click **填入 Key** (Enter Key), paste your key, and select **保存并启用** (Save and Enable). Check **模型目录** (Model Catalog) for available models. In `auto` mode, one Google AI Studio key for an eligible free-tier project can cover multiple models. If one is rate-limited or out of quota, TF can try another eligible model with remaining quota for the same task before output starts. For cross-provider failover, enable another provider with an independent quota for that task.
 4. Keep TF running. Under **应用接入** (App Connections), copy the local API address, paste it into an OpenAI-compatible client, and set the model to `auto`. You can also [import TF into Magpie](docs/desktop.md#添加到-magpie) or [connect WorkBuddy and other apps through CC Switch](docs/desktop.md#接入-cc-switch).
 
 The desktop app does not scan for local inference servers. For Ollama or LM Studio, set the server address in your [configuration](docs/configuration.md).
@@ -36,8 +38,10 @@ The desktop app does not scan for local inference servers. For Ollama or LM Stud
 
 ### 1. Install the CLI and browse free offers
 
+Run these commands in the directory containing the downloaded TGZ.
+
 ```sh
-npm install -g token-free-model
+npm install -g ./token-free-model-0.0.6.tgz
 tfm offers
 ```
 
@@ -85,7 +89,7 @@ For an OpenAI-compatible client, use these settings.
 
 ## Node.js SDK
 
-In your app directory, run `npm install token-free-model` or `pnpm add token-free-model`. Save this example as `chat.mjs`.
+Place the downloaded TGZ in your app directory and run `npm install ./token-free-model-0.0.6.tgz` or `pnpm add ./token-free-model-0.0.6.tgz` there. Save this example as `chat.mjs`.
 
 ```js
 import { createGateway } from 'token-free-model';

@@ -497,7 +497,7 @@ function renderProviders() {
   const first = quick.filter(id=>id!=='kilo'||!ready()||findSource('kilo')||state.kiloSource||canToggleKilo());
   group(panel,'快速接入','',first);
   group(panel,'插件来源','接入 WorkBuddy、Cline、Kiro 等渠道',sources().filter(s=>s.plugin).map(s=>s.provider),true);
-  group(panel,'平台免费额度','需指定模型和每日请求上限',capped);
+  group(panel,'平台免费额度','Gemini 可只填 Key，其他渠道需指定模型和每日请求上限',capped);
   const extra=sources().filter(s=>!s.plugin&&!quick.includes(s.provider)&&!capped.includes(s.provider));
   group(panel,'其他来源','',extra.map(s=>s.provider));
 }
@@ -579,6 +579,10 @@ for (const type of ['',...Object.keys(outputs)]) {
   chip.value=type;
   filters.append(chip);
 }
+function modelProblem(q) {
+  return q?.reason==='dailyRequests'?'今日额度已用完':
+    q?.cooldownUntil>Date.now()?'冷却至 '+time(q.cooldownUntil):q?.reason || q?.allowed===false?'额度不可用':'';
+}
 function modelAction(m) {
   const {provider}=m.source, source=findSource(provider);
   if (m.candidate && editable(provider) && settings && !settings.custom && !info(provider).external) {
@@ -588,9 +592,7 @@ function modelAction(m) {
     return button('启用','modelLink',()=>openEditor(provider),'right');
   }
   if (m.active && source.refreshError) return retryButton(source);
-  const q=source.modelQuotas?.[m.id];
-  const reason=problem(source) || (q?.reason==='dailyRequests'?'今日额度已用完':
-    q?.cooldownUntil>Date.now()?'冷却至 '+time(q.cooldownUntil):q?.reason?'额度不可用':'');
+  const reason=problem(source) || modelProblem(source.modelQuotas?.[m.id]);
   return element('span',m.active?(reason||'已启用'):'未启用',m.active?(reason?'warn':'avail'):'secondary');
 }
 function modelRow(m) {
@@ -637,10 +639,10 @@ modelMore.onclick=event=>{
 };
 function updateCounts() {
   const available=new Set(sources().filter(s=>!problem(s)).map(s=>s.provider));
-  const count=matches.filter(m=>m.active && available.has(m.source.provider)).length;
+  const count=matches.filter(m=>m.active && available.has(m.source.provider) && !modelProblem(m.source.modelQuotas?.[m.id])).length;
   motion.text($('modelCount'),matches.length+' 个模型');
   const passed=matches.filter(m=>m.checks.some(c=>c.status==='ok' && (!outputFilter || c.type===outputFilter))).length;
-  motion.text($('availableCount'),count+' 个已启用且未受限'+(passed?' · '+passed+' 个实测可用':''));
+  motion.text($('availableCount'),count+' 个已启用且未受限'+(passed?' · '+passed+' 个上次实测可用':''));
 }
 function filterModels(reset=true) {
   if (reset) modelLimit=60;
@@ -688,7 +690,7 @@ function renderModels() {
   // Remaining requests belong to the single channel summary. Individual
   // model rows only care when the channel becomes limited or available.
   const statuses=new Map(sources().map(s=>[s.provider,JSON.stringify([
-    problem(s),s.refreshError,s.retryCount,retries.has(s.provider),ready(),!!settings,
+    problem(s),Object.values(s.modelQuotas??{}).map(modelProblem),s.refreshError,s.retryCount,retries.has(s.provider),ready(),!!settings,
     settings?.custom,info(s.provider).external,s.provider==='kilo' && canToggleKilo()
   ])]));
   const changed=new Set(providers.filter(id=>statuses.get(id)!==modelStatuses.get(id)));
@@ -857,8 +859,7 @@ function openEditor(id,remove=false) {
   enableKilo=kilo && (!source || source.catalogOnly===true);
   const readOnly=settings?.custom || acc.external;
   const fields=!kilo && !channel.anonymous && !remove && !readOnly;
-  const defaultGoogle=id==='gemini' && (!acc.models ||
-    (['gemini-helium','models/gemini-helium'].includes(acc.models) && acc.daily==='20'));
+  const defaultGoogle=id==='gemini' && !acc.models && !acc.daily;
   const limited=fields && capped.includes(id) && !defaultGoogle;
   hideKey();
   $('editorForm').reset();
@@ -1137,7 +1138,12 @@ async function poll(afterSave=false) {
       const now=Date.now();
       applyPriceStatus(data,now);
       state=data;
-      nextCooldown=sources().reduce((end,s)=>s.cooldownUntil>now?Math.min(end,s.cooldownUntil):end,Infinity);
+      nextCooldown=Infinity;
+      for (const s of sources()) {
+        for (const entry of [s,...Object.values(s.modelQuotas??{})]) {
+          if (entry.cooldownUntil>now) nextCooldown=Math.min(nextCooldown,entry.cooldownUntil);
+        }
+      }
       if (localChange && (!ready() || !state.canToggleLocalNoKey || !!state.localNoKey===localChange.target)) {
         finishLocal(localChange,ready() && state.canToggleLocalNoKey?'':'网关状态已变化，请确认访问方式');
       } else render();
