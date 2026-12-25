@@ -1,8 +1,19 @@
-# macOS 桌面端与应用接入
+# Windows 和 macOS 桌面端与应用接入
 
 [返回首页](../README.md) · [添加渠道](#在桌面端添加免费渠道) · [模型目录](#模型目录) · [请求记录](#请求记录) · [Magpie](#添加到-magpie) · [CC Switch](#接入-cc-switch) · [更新](#更新桌面端)
 
 桌面端可以管理密钥、查看模型和调整分组。要让已有应用使用 TF，先启用一个来源，再到「应用接入」复制地址或导入配置。
+
+## 在 Windows 上运行
+
+Windows 10 / 11 x64 需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。从 v0.0.7 开始，在 [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) 可选择两种包，均包含 Node.js 和 npm。
+
+- **安装版**　运行 `TFM-X.Y.Z-windows-amd64-setup.exe`，为当前用户安装，之后从开始菜单打开 TF。可在系统的「已安装的应用」中卸载。
+- **免安装版**　完整解压 `TFM-X.Y.Z-windows-amd64.zip` 到独立文件夹，双击 `TF.exe`。保留旁边的 `runtime` 和 `gateway` 目录。
+
+两种包默认共用 `%APPDATA%\token-free-model\.tfm`。卸载或删除程序不会清除密钥和用量。共用电脑时请保护好当前用户的配置目录。要让 CLI 或 SDK 使用同一份配置，在 PowerShell 中运行 `$env:TOKEN_FREE_MODEL_HOME = "$env:APPDATA\token-free-model"`。Windows 版没有 Authenticode 签名，请从本仓库下载并用 `Get-FileHash` 与发布页的 `SHA256SUMS` 核对。
+
+从源码打包需要 Go 1.27.3+ 和 Node.js 22.15+。在项目根目录运行 `npm run desktop:windows`，安装包和免安装版生成在 `dist/installers/<版本>/`。详见[构建与发布](releasing.md)。
 
 ## 在 Mac 上运行
 
@@ -10,9 +21,11 @@
 
 在 macOS 上安装 Go 1.27.3+ 后，在源码根目录执行 `npm run desktop:build`，再打开 `dist/token-free-model.app`。MyGo 负责桌面窗口，网关复用电脑上的 Node.js 22.15+ 或 Bun 1.4.5+。应用采用临时签名，没有经过 Apple 公证。在项目的 dist 目录中运行时，应用使用项目根目录下的 `.tfm/`。移到其他位置则默认使用 `~/Library/Application Support/token-free-model/.tfm/`。要让 CLI 或 SDK 读取安装版配置，请把 `TOKEN_FREE_MODEL_HOME` 设为 `$HOME/Library/Application Support/token-free-model`。应用不会打包密钥或模型文件。
 
+## 打开桌面端
+
 启动时窗口最大化到当前屏幕的可用区域。点击顶部的网关状态可展开完整 API 地址，点击复制图标即可复制。面板中的「应用接入」可打开接入设置。
 
-点击右上角的盾牌可查看隐私政策。点击旁边的外观图标，可选择「浅色」「深色」和「跟随系统」。首次打开时默认跟随 macOS，应用会记住上次的选择。
+点击右上角的盾牌可查看隐私政策。点击旁边的外观图标，可选择「浅色」「深色」和「跟随系统」。首次打开时默认跟随系统，应用会记住上次的选择。
 
 ## 在桌面端添加免费渠道
 
@@ -21,6 +34,8 @@
 1. 在「免费渠道」找到 OpenRouter，点「申请 Key」前往[官方密钥页](https://openrouter.ai/settings/keys)。已有密钥可跳过这一步。
 2. 回到同一行，点「填入 Key」，粘贴密钥并选择「保存并启用」。网关只同步这个渠道，筛选标为免费且价格为零的模型。点模型数量可以查看清单。
 3. 在「应用接入」复制接口地址，应用里的模型名填 `auto`。再接入其他渠道后，遇到额度不足会尝试下一个可用来源。
+
+**Gemini**　新接入时，填入一个符合免费层条件的 Google AI Studio Key 并确认套餐。使用 `auto` 时，单个型号限流或额度耗尽后，TF 可在输出开始前尝试同一渠道的其他合格型号。已保存的模型范围和每日上限会保留，包括只用 Helium、每日 20 次的配置。
 
 Kilo 免 Key，部分模型可能记录输入输出，请只用非敏感内容测试。点击「启用」或「停用」后，当前网关立即生效，重启后沿用上次选择。若在环境中设置了 `KILO_FREE=1` 或 `KILO_FREE=0`，请在原处修改并重启。
 
@@ -133,6 +148,10 @@ tfm plugin sources
 [WorkBuddy、Cline 和自定义插件接入说明](plugins.md)包含 Docker 命令、兼容范围、账号预算与安全限制。插件需单独安装，平台的个人权益、试用额度和商业 API 授权可能不同。
 
 ## 更新桌面端
+
+**Windows**　在「应用接入 → 软件更新」点「前往 GitHub」，下载对应版本。退出 TF 后，安装版重新运行安装程序，免安装版解压到新文件夹。
+
+### macOS 自动更新
 
 在「应用接入 → 软件更新」查看当前 TF 版本，点「检查更新」可立即查询 GitHub 正式版。检查结果会显示可用版本、暂无更新或检查失败。GitHub 发布列表限流时，TF 会尝试从最新正式版下载当前芯片的更新清单，仍会验证签名、平台和构建号。
 

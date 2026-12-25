@@ -8,27 +8,29 @@
 
 Connect your AI app to TF and set the model to `auto`. If a provider runs out of quota, rate-limits a request, or goes offline, TF tries another free model you've enabled that can handle the request. You can keep chatting in the same app without changing the API address or model name.
 
-[Download for macOS](https://github.com/anthonyli/token-free-model/releases) · [Desktop setup](#macos-app) · [CLI](#cli-quickstart) · [Node.js SDK](#nodejs-sdk) · [Choosing a model](#choosing-a-model) · [FAQ](#faq) · [Guides](#guides)
+[Download desktop app](https://github.com/anthonyli/token-free-model/releases) · [Desktop setup](#desktop-setup) · [CLI](#cli-quickstart) · [Node.js SDK](#nodejs-sdk) · [Choosing a model](#choosing-a-model) · [FAQ](#faq) · [Guides](#guides)
 
 ![The Free Providers page in TF lists enabled text, image, video, and audio models by provider](assets/screenshots/desktop.png)
 
 *The TF app for macOS, shown with sample providers and models.*
 
-The desktop app currently supports macOS only. You can use the CLI, SDK, or HTTP server independently without installing the desktop app. The CLI and SDK ship in the same npm package and require **Node.js 22.15+**.
+The desktop app supports Windows x64 and macOS. You can use the CLI, SDK, or HTTP server independently without installing the desktop app. The CLI and SDK ship in the same npm package and require **Node.js 22.15+**.
 
 The npm `latest` tag can lag behind GitHub. Download `token-free-model-X.Y.Z.tgz` from the [latest stable release](https://github.com/anthonyli/token-free-model/releases/latest). The examples use the verified v0.0.6 archive. Substitute the filename you downloaded.
 
 | Goal | Installation | How it works |
 | --- | --- | --- |
-| Manage models visually on a Mac | [Install the desktop app](#macos-app) | Copy the API address or import TF into Magpie or CC Switch. |
+| Manage models visually | [Install the desktop app](#desktop-setup) | Copy the API address or import TF into Magpie or CC Switch. |
 | Start a local gateway from the command line | `npm install -g ./token-free-model-0.0.6.tgz` | Run `tfm start` and point your AI client at the local API. |
 | Add model failover to a Node.js or Next.js backend | `npm install ./token-free-model-0.0.6.tgz` | Call `createGateway()` on the server. No extra port is needed. |
 | Share an HTTP server across apps | [Standalone server](docs/server-plan.md) or [Docker](deploy/README.md) | Give each product its own key, model permissions, and usage limits. |
 
-## macOS app
+## Desktop setup
 
-1. On **macOS 13.0 Ventura or later**, install **Node.js 22.15+** or Bun 1.4.5+.
-2. Check [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) for a `.dmg` matching your Mac. Choose `arm64` for Apple silicon or `amd64` for Intel. Open the disk image, drag TF into Applications, and launch it. If there's no matching installer, follow the [desktop guide](docs/desktop.md) to build from source.
+1. Find your platform on [GitHub Releases](https://github.com/anthonyli/token-free-model/releases). Windows packages start with v0.0.7. If a matching package is unavailable, see the [desktop build guide](docs/desktop.md).
+2. Install and launch TF.
+   - **Windows 10 / 11 x64** — Run the installer ending in `windows-amd64-setup.exe` or extract the entire `windows-amd64.zip` and run `TF.exe`. Both include Node.js and require the Microsoft Edge WebView2 Runtime.
+   - **macOS 13.0+** — Install Node.js 22.15+ or Bun 1.4.5+ first. Choose `arm64.dmg` for Apple silicon or `amd64.dmg` for Intel, open the disk image, and drag TF into Applications.
 3. Choose a provider under **免费渠道** (Free Providers). For example, find OpenRouter, click **填入 Key** (Enter Key), paste your key, and select **保存并启用** (Save and Enable). Check **模型目录** (Model Catalog) for available models. In `auto` mode, one Google AI Studio key for an eligible free-tier project can cover multiple models. If one is rate-limited or out of quota, TF can try another eligible model with remaining quota for the same task before output starts. For cross-provider failover, enable another provider with an independent quota for that task.
 4. Keep TF running. Under **应用接入** (App Connections), copy the local API address, paste it into an OpenAI-compatible client, and set the model to `auto`. You can also [import TF into Magpie](docs/desktop.md#添加到-magpie) or [connect WorkBuddy and other apps through CC Switch](docs/desktop.md#接入-cc-switch).
 
@@ -147,7 +149,7 @@ The following guides are in Chinese.
 | Task | Documentation |
 | --- | --- |
 | Manage models and keys | [Free providers](docs/free-directory.md) · [Configuration, budgets, and environment variables](docs/configuration.md) |
-| Connect an existing app | [macOS, Magpie, and CC Switch](docs/desktop.md) · [Installing and authorizing plugins](docs/plugins.md) |
+| Connect an existing app | [Windows, macOS, Magpie, and CC Switch](docs/desktop.md) · [Installing and authorizing plugins](docs/plugins.md) |
 | Build an app | [HTTP API and routing groups](docs/api.md) · [Next.js and shared quotas](docs/pageon-next.md) |
 | Share a gateway across products | [Product keys and model permissions](docs/server-plan.md) · [Docker deployment](deploy/README.md) |
 

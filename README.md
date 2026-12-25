@@ -8,27 +8,29 @@
 
 把常用的 AI 应用接入 TF，模型名设为 `auto`。当一个渠道额度用完、被限流或暂时不可用时，TF 会尝试下一个已启用且能处理这次请求的免费模型。你可以留在原来的应用里继续聊，无需改地址或模型名。
 
-[下载 macOS 版](https://github.com/anthonyli/token-free-model/releases) · [桌面端入门](#macos-桌面端) · [命令行](#命令行快速开始) · [Node.js SDK](#nodejs-sdk) · [模型选择](#选择模型) · [常见问题](#常见问题) · [使用指南](#使用指南)
+[下载桌面版](https://github.com/anthonyli/token-free-model/releases) · [桌面端入门](#桌面端入门) · [命令行](#命令行快速开始) · [Node.js SDK](#nodejs-sdk) · [模型选择](#选择模型) · [常见问题](#常见问题) · [使用指南](#使用指南)
 
 ![TF 桌面端的免费渠道页面，按平台列出已启用的文本、图片、视频和音频模型](assets/screenshots/desktop.png)
 
 *macOS 桌面端实景，渠道和模型使用演示数据。*
 
-桌面端目前仅支持 macOS。命令行、SDK 和 HTTP 服务均可独立使用，无需安装桌面端。CLI 和 SDK 在同一个 npm 包里，需要 **Node.js 22.15+**。
+桌面端支持 Windows x64 和 macOS。命令行、SDK 和 HTTP 服务均可独立使用，无需安装桌面端。CLI 和 SDK 在同一个 npm 包里，需要 **Node.js 22.15+**。
 
 npm 上的 `latest` 可能落后于 GitHub。请从 [最新正式版](https://github.com/anthonyli/token-free-model/releases/latest) 下载 `token-free-model-版本号.tgz`。下面以已验证的 v0.0.6 为例，请按实际文件名替换版本号。
 
 | 你想做什么 | 安装方式 | 怎么调用 |
 | --- | --- | --- |
-| 在 Mac 上用图形界面管理模型 | [安装桌面端](#macos-桌面端) | 在「应用接入」复制地址，或将 TF 导入 Magpie 或 CC Switch |
+| 用图形界面管理模型 | [安装桌面端](#桌面端入门) | 在「应用接入」复制地址，或将 TF 导入 Magpie 或 CC Switch |
 | 从命令行启动本机网关 | `npm install -g ./token-free-model-0.0.6.tgz` | 运行 `tfm start`，让已有 AI 客户端连接本机 API |
 | 给 Node.js 或 Next.js 后端加上模型切换 | `npm install ./token-free-model-0.0.6.tgz` | 在服务端调用 `createGateway()`，无需另开端口 |
 | 让多个应用共用 HTTP 服务 | [独立部署](docs/server-plan.md) 或 [Docker](deploy/README.md) | 按产品分配密钥、模型权限和用量上限 |
 
-## macOS 桌面端
+## 桌面端入门
 
-1. 确认系统为 **macOS 13.0 Ventura 或更高版本**，安装 **Node.js 22.15+** 或 Bun 1.4.5+。
-2. 在 [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) 查找适合这台 Mac 的 `.dmg`。Apple 芯片选 `arm64`，Intel 芯片选 `amd64`。打开磁盘映像，把 TF 拖入「应用程序」后启动。若暂无匹配的安装包，可按[桌面端指南](docs/desktop.md)从源码构建。
+1. 在 [GitHub Releases](https://github.com/anthonyli/token-free-model/releases) 选择系统对应的文件。Windows 包从 v0.0.7 开始提供。若暂无匹配的附件，可按[桌面端指南](docs/desktop.md)从源码构建。
+2. 按系统安装并打开 TF。
+   - **Windows 10 / 11 x64** 运行 `windows-amd64-setup.exe` 结尾的安装包，或完整解压 `windows-amd64.zip` 并打开 `TF.exe`。两者都内置 Node.js，需要 Microsoft Edge WebView2 Runtime。
+   - **macOS 13.0+** 先安装 Node.js 22.15+ 或 Bun 1.4.5+。Apple 芯片选 `arm64.dmg`，Intel 芯片选 `amd64.dmg`，打开后把 TF 拖入「应用程序」。
 3. 在「免费渠道」选择服务商。以 OpenRouter 为例，点「填入 Key」，粘贴密钥后选「保存并启用」，再到「模型目录」查看可用模型。使用 `auto` 时，一个符合免费层条件的 Google AI Studio Key 就能在同项目下切换型号。某个型号限流或额度用完时，TF 可在输出开始前尝试另一个有可用额度、能处理同类任务的型号。要跨服务商切换，再启用一个有独立额度、能处理同类任务的渠道。
 4. 保持 TF 运行，在「应用接入」复制本机 API 地址，粘贴到兼容 OpenAI 的客户端，把模型名设为 `auto`。也可以[将 TF 导入 Magpie](docs/desktop.md#添加到-magpie) 或[通过 CC Switch 接入 WorkBuddy 等应用](docs/desktop.md#接入-cc-switch)。
 
@@ -145,7 +147,7 @@ TF 会跳过不符合免费条件的模型。赠额、试用期限和超额计�
 | 场景 | 文档 |
 | --- | --- |
 | 管理模型和密钥 | [免费渠道](docs/free-directory.md) · [配置、预算与环境变量](docs/configuration.md) |
-| 接入已有应用 | [macOS、Magpie 和 CC Switch](docs/desktop.md) · [插件安装与授权](docs/plugins.md) |
+| 接入已有应用 | [Windows、macOS、Magpie 和 CC Switch](docs/desktop.md) · [插件安装与授权](docs/plugins.md) |
 | 开发应用 | [HTTP 接口与路由分组](docs/api.md) · [Next.js 与共享额度](docs/pageon-next.md) |
 | 让多个产品共用网关 | [产品密钥与模型权限](docs/server-plan.md) · [Docker 部署](deploy/README.md) |
 

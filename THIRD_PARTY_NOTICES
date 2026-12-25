@@ -1,5 +1,6 @@
 桌面版使用 Go、MyGo、purego、golang.org/x/net、golang.org/x/sys 和 golang.org/x/text。
-对应的许可证随 macOS 应用保存在 Contents/Resources/License-*.txt。
+对应的许可证随 macOS 应用保存在 Contents/Resources/License-*.txt，Windows 版保存在 TF.exe 旁的 License-*.txt。
+Windows 版内置 Node.js 和 npm，许可及第三方声明见 runtime/LICENSE 和 runtime/node_modules/npm/LICENSE。
 自行安装的第三方插件和模型适用各自的许可。
 
 本项目的 SSE 分帧、协议中间表示和失败切换边界参考并移植自 magpie。
