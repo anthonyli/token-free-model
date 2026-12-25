@@ -580,8 +580,10 @@ for (const type of ['',...Object.keys(outputs)]) {
   filters.append(chip);
 }
 function modelProblem(q) {
-  return q?.reason==='dailyRequests'?'今日额度已用完':
-    q?.cooldownUntil>Date.now()?'冷却至 '+time(q.cooldownUntil):q?.reason || q?.allowed===false?'额度不可用':'';
+  if (!q) return '';
+  if (q.reason==='dailyRequests') return '今日额度已用完';
+  if (q.cooldownUntil>Date.now()) return '冷却至 '+time(q.cooldownUntil);
+  return q.reason || q.allowed===false?'额度不可用':'';
 }
 function modelAction(m) {
   const {provider}=m.source, source=findSource(provider);

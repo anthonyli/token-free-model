@@ -122,7 +122,29 @@ async function checkModelLimits() {
       results.push([rows.length,rows[0].children[3].textContent.split('至')[0],$('availableCount').textContent]);
     }
   }
+  // A snapshot may be unchanged when the last model cooldown expires.
+  const clock=Date.now;
+  const deadline=clock()+60000;
+  source.modelQuotas={[ids[0]]:{cooldownUntil:deadline}};
+  await poll();
+  try {
+    Date.now=()=>deadline;
+    await poll();
+    const row=$('modelList').firstElementChild;
+    results.push([row.children[3].textContent,$('availableCount').textContent]);
+  } finally { Date.now=clock; }
   return results;
+}
+
+function checkGeminiEditor() {
+  const result=[];
+  for (const models of ['gemini-helium','models/gemini-helium','']) {
+    settings.providers.gemini=models?{managed:true,models,daily:'20'}:{};
+    openEditor('gemini');
+    result.push([$('allowance').hidden,$('modelsInput').value,$('daily').value]);
+    closeEditor();
+  }
+  return result;
 }
 
 async function modelLimits(browser) {
@@ -138,7 +160,11 @@ async function modelLimits(browser) {
       expected.push([size,label,count+' 个已启用且未受限 · 1 个上次实测可用']);
     }
   }
+  expected.push(['已启用','1 个已启用且未受限 · 1 个上次实测可用']);
   assert.deepEqual(results,expected);
+  assert.deepEqual(await page.evaluate(checkGeminiEditor),[
+    [false,'gemini-helium','20'],[false,'models/gemini-helium','20'],[true,'',''],
+  ]);
   await page.close();
 }
 
