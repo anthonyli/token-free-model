@@ -35,15 +35,18 @@ try {
   const resources = join(stage, 'resources');
   run(process.execPath, [join(desktop, 'stage-gateway.mjs'), resources], desktop);
 
-  const archive = process.env.TFM_WINDOWS_NODE_ZIP ? resolve(process.env.TFM_WINDOWS_NODE_ZIP) : join(stage, 'node.zip');
-  if (!process.env.TFM_WINDOWS_NODE_ZIP) {
+  const archive = join(stage, 'node.zip');
+  if (process.env.TFM_WINDOWS_NODE_ZIP) {
+    copyFileSync(resolve(process.env.TFM_WINDOWS_NODE_ZIP), archive);
+  } else {
     run('curl', ['-fsSL', '--retry', '3', '--max-time', '180', '-o', archive,
       'https://nodejs.org/dist/' + nodeVersion + '/' + node + '.zip'], stage);
   }
   if (createHash('sha256').update(readFileSync(archive)).digest('hex') !== checksum) {
     throw new Error('Node.js ZIP does not match the pinned SHA-256');
   }
-  run('tar', ['-xf', archive, node + '/node.exe', node + '/LICENSE', node + '/node_modules/npm'], stage);
+  // Keep native tar arguments relative, even under a non-ASCII user profile.
+  run('tar', ['-xf', 'node.zip', node + '/node.exe', node + '/LICENSE', node + '/node_modules/npm'], stage);
   renameSync(join(stage, node), join(resources, 'runtime'));
 
   const mygo = execFileSync('go', ['list', '-m', '-f', '{{.Version}}', 'github.com/egoist/mygo'],
@@ -56,7 +59,8 @@ try {
   if (!portableOnly) renameSync(join(app, 'tfm-setup-' + version + '-amd64.exe'), join(stage, setup));
   const zip = base + '.zip';
   // Windows and macOS both ship bsdtar. Archive only the installed files.
-  run('tar', ['-a', '-cf', join(stage, zip), 'TF.exe', ...readdirSync(resources)], app);
+  run('tar', ['-a', '-cf', zip, 'TF.exe', ...readdirSync(resources)], app);
+  renameSync(join(app, zip), join(stage, zip));
   for (const file of portableOnly ? [zip] : [zip, setup]) {
     renameSync(join(stage, file), join(out, file));
     console.log(join(out, file));

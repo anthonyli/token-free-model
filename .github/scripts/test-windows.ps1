@@ -56,8 +56,8 @@ function Test-Desktop([string]$dir) {
     }
 }
 
-tar -xf "$base.zip" -C $portable
-if ($LASTEXITCODE) { throw 'Could not unpack ZIP' }
+# Windows tar may replace Chinese characters in -C paths with question marks.
+[IO.Compression.ZipFile]::ExtractToDirectory("$base.zip", $portable)
 Test-Desktop $portable
 $setup = Start-Process -FilePath "$base-setup.exe" -ArgumentList "/S /D=$installed" -PassThru -Wait
 if ($setup.ExitCode) { throw "Setup failed: $($setup.ExitCode)" }
@@ -68,4 +68,7 @@ Test-Desktop $installed
 $uninstall = Start-Process "$installed/Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
 if ($uninstall.ExitCode -or (Test-Path "$installed/TF.exe")) { throw 'Uninstall failed' }
 if (!(Test-Path "$work/.tfm")) { throw 'Missing user settings after uninstall' }
-Get-FileHash "$base*" | Format-Table -AutoSize
+foreach ($file in (Get-Item "$base-setup.exe","$base.zip")) {
+    $hash = (Get-FileHash $file.FullName).Hash.ToLowerInvariant()
+    "$($file.Name) ($($file.Length) bytes) SHA256 $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+}

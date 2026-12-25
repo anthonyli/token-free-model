@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Only tag pushes stage packages. All other builds die with their hosted runner.
+# Only tag pushes can upload files to a release draft.
 set -euo pipefail
 [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]
 tag=$GITHUB_REF_NAME

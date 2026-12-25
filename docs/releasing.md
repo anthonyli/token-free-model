@@ -9,7 +9,7 @@
 | 操作 | 结果 |
 | --- | --- |
 | 提交或更新 PR | 运行网关测试、离线安装 npm 包、运行桌面测试并检查 Windows x64 和两种 Mac 架构的安装包 |
-| 推送到 `main` 或在 Actions 手动运行 | 构建并验包，保留日志和大小摘要，构建文件随 runner 清理 |
+| 推送到 `main` 或在 Actions 手动运行 | 构建并验包，保留日志和大小摘要。手动选择 `windows` 时额外提供试装包 |
 | 推送与项目版本一致的 `vX.Y.Z` 标签 | 将验证通过的文件直接上传到 Release 草稿，三个目标的安装包齐备后核验附件并添加校验值。版本不一致时停止 |
 
 **手动验包**，在 GitHub 仓库打开 **Actions → TF checks and desktop installers → Run workflow**，默认 `all` 验证 Windows x64 和两个 Mac 架构。单选 `arm64` 或 `amd64` 验证对应的 Mac，单选 `windows` 验证 Windows 并保留一天的试装包。勾选 `native_arm64` 后，Apple 芯片任务使用原生机器运行 Go 测试和打包，等待时间取决于 GitHub 可用容量。
