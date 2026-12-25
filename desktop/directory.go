@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -27,7 +26,7 @@ func (g *Gateway) FreeDirectory() (string, error) {
 	return string(body), nil
 }
 
-// Never hand a URL supplied by the WebView or a plugin straight to macOS.
+// Never hand a URL supplied by the WebView or a plugin straight to the OS.
 func listedOffer(raw, link string) bool {
 	u, err := url.Parse(link)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" ||
@@ -55,9 +54,7 @@ func (g *Gateway) OpenOffer(link string) error {
 	if err != nil || !listedOffer(data, link) {
 		return errors.New("活动链接无效或已过期")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if exec.CommandContext(ctx, "/usr/bin/open", link).Run() != nil {
+	if openExternal(link, "") != nil {
 		return errors.New("无法打开活动页面")
 	}
 	return nil

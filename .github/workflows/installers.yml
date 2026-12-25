@@ -1,4 +1,4 @@
-name: TF checks and macOS installers
+name: TF checks and desktop installers
 
 on:
   pull_request:
@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Mac architecture to verify
+        description: Desktop target (windows also exports a one-day test build)
         type: choice
-        options: [all, arm64, amd64]
+        options: [all, arm64, amd64, windows]
         default: all
       native_arm64:
         description: Run arm64 tests on Apple silicon (subject to runner availability)

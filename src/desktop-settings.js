@@ -26,7 +26,8 @@ export function readPrivateSettings(dir, filename = 'providers.local.json') {
     if (entries && typeof entries === 'object' && !Array.isArray(entries)) return entries;
   } catch { /* Never echo the contents of a secret file or a JSON parse error. */ }
   finally { if (fd !== undefined) closeSync(fd); }
-  throw new Error(`无法读取 ${filename}，请检查格式和文件权限（0600）`);
+  const permissions = process.platform === 'win32' ? '文件访问权限' : '文件权限（0600）';
+  throw new Error(`无法读取 ${filename}，请检查格式和${permissions}`);
 }
 
 function filePath(name, dir = dataDirectory()) {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -70,7 +71,7 @@ func TestExtractUpdate(t *testing.T) {
 	if err := extractUpdate(t.Context(), z, dest); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(filepath.Join(dest, file)); err != nil || info.Mode()&0100 == 0 {
+	if info, err := os.Stat(filepath.Join(dest, file)); err != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode()&0100 == 0 {
 		t.Fatal("missing executable")
 	}
 	if extractUpdate(t.Context(), z, dest) == nil {

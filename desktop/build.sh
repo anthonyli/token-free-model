@@ -17,8 +17,7 @@ stage=$(mktemp -d ../dist/.desktop.XXXXXX)
 trap 'rm -R "$stage" </dev/null' EXIT
 contents="$stage/$name.app/Contents"
 resources="$contents/Resources"
-gateway="$resources/gateway"
-mkdir -p "$contents/MacOS" "$gateway/bin" "$gateway/src" "$gateway/examples"
+mkdir -p "$contents/MacOS" "$resources"
 
 # Keep the rounded artwork inside the macOS icon canvas at both display scales.
 iconset="$stage/AppIcon.iconset"
@@ -32,22 +31,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$resources/AppIcon.icns"
 
-# Only ship the gateway's sources and public defaults. The work directory and
-# any .env, custom configuration or quota files remain outside the bundle.
-cp ../bin/server.js "$gateway/bin/"
-cp ../src/*.js "$gateway/src/"
-mkdir -p "$gateway/config"
-cp ../config/providers.json ../config/pricing.json ../config/offers.json ../config/official-pages.json ../config/agnes-prices.json "$gateway/config/"
-cp ../examples/agnes.config.json "$gateway/examples/"
-cp ../package.json ../LICENSE ../PRIVACY.md ../THIRD_PARTY_NOTICES "$gateway/"
-cp "$(go env GOROOT)/LICENSE" "$resources/License-go.txt"
-# A fresh checkout may not have the modules' license files cached yet.
-go mod download
-for module in github.com/egoist/mygo github.com/ebitengine/purego golang.org/x/net golang.org/x/text golang.org/x/sys; do
-  dir=$(go list -m -f '{{.Dir}}' "$module")
-  cp "$dir/LICENSE" "$resources/License-$(basename "$module").txt"
-  if [ -f "$dir/PATENTS" ]; then cp "$dir/PATENTS" "$resources/Patents-$(basename "$module").txt"; fi
-done
+node stage-gateway.mjs "$resources"
 
 flags="-s -w -X main.desktopBuild=$build -X github.com/egoist/mygo.production=1 -X github.com/egoist/mygo.packageIdentifier=$id -X github.com/egoist/mygo.packageVersion=$version"
 CGO_ENABLED=0 go build -trimpath -tags=mygo_nodownload,mygo_noinspector -ldflags "$flags" -o "$contents/MacOS/$name" .

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { dataDirectory } from './data-directory.js';
 import { GatewayError } from './errors.js';
 
@@ -221,7 +221,13 @@ async function changePackage(root, operation, name, spec) {
     for (const k of [key, key.toLowerCase()]) if (process.env[k]) env[k] = process.env[k];
   }
   await new Promise((done, reject) => {
-    const child = spawn('npm', args, { cwd: root, env, stdio: 'ignore', shell: false });
+    // Windows npm.cmd requires a shell. Run the CLI shipped beside node.exe
+    // directly instead so plugin names and paths stay separate arguments.
+    const windows = process.platform === 'win32';
+    if (windows) args.unshift(join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+    const child = spawn(windows ? process.execPath : 'npm', args, {
+      cwd: root, env, stdio: 'ignore', shell: false, windowsHide: true,
+    });
     const fail = () => reject(new GatewayError('插件操作失败，请检查 npm、指定版本、安装目录及网络', { code: 'plugin_package_error' }));
     child.once('error', fail);
     child.once('close', (code) => code === 0 ? done() : fail());

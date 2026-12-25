@@ -38,6 +38,9 @@ const (
 var frontend embed.FS
 
 func main() {
+	if !webViewReady() {
+		return
+	}
 	web, err := fs.Sub(frontend, "ui")
 	if err != nil {
 		log.Fatal(err)
@@ -332,9 +335,7 @@ func (g *Gateway) AddToMagpie() error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.yetone.magpie", link).Run(); err != nil {
+	if err := openExternal(link, "com.yetone.magpie"); err != nil {
 		return errors.New("未能打开 Magpie，请确认已安装或复制地址手动添加")
 	}
 	return nil
@@ -451,7 +452,17 @@ func isRepository(root string) bool {
 // A bundle always runs its own code. Only the configuration directory varies.
 func directories(executable, cwd, home string) (root, work string, err error) {
 	dir := filepath.Dir(executable)
-	if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+	if runtime.GOOS == "windows" && desktopBuild != "" {
+		// A shortcut, shell or another app may supply an arbitrary cwd.
+		root = filepath.Join(dir, "gateway")
+		if home == "" {
+			base, err := os.UserConfigDir()
+			if err != nil {
+				return "", "", err
+			}
+			home = filepath.Join(base, appName)
+		}
+	} else if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
 		root = filepath.Join(dir, "..", "Resources", "gateway")
 		dist := filepath.Join(dir, "..", "..", "..")
 		if home == "" && filepath.Base(dist) == "dist" && isRepository(filepath.Dir(dist)) {
@@ -540,6 +551,24 @@ func (g *Gateway) ReadDocument(kind string) (string, error) {
 	return string(body), nil
 }
 
+func runtimeCandidates(root, name string) []string {
+	if runtime.GOOS == "windows" && desktopBuild != "" {
+		if name == "node" {
+			return []string{filepath.Join(root, "..", "runtime", "node.exe")}
+		}
+		return nil
+	}
+	path, _ := exec.LookPath(name)
+	candidates := []string{path}
+	if runtime.GOOS != "windows" {
+		candidates = append(candidates, "/opt/homebrew/bin/"+name, "/usr/local/bin/"+name)
+		if user, _ := os.UserHomeDir(); name == "bun" && user != "" {
+			candidates = append(candidates, filepath.Join(user, ".bun/bin/bun"))
+		}
+	}
+	return candidates
+}
+
 func gatewayCommand(ctx context.Context) (*exec.Cmd, error) {
 	root, work, err := gatewayDirectories()
 	if err != nil {
@@ -554,18 +583,12 @@ func gatewayCommand(ctx context.Context) (*exec.Cmd, error) {
 	}
 	script := filepath.Join(root, "bin", "server.js")
 	for _, name := range []string{"node", "bun"} {
-		path, _ := exec.LookPath(name)
-		user, _ := os.UserHomeDir()
-		candidates := []string{path, "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name}
-		if name == "bun" && user != "" {
-			candidates = append(candidates, filepath.Join(user, ".bun/bin/bun"))
-		}
-		for _, binary := range candidates {
+		for _, binary := range runtimeCandidates(root, name) {
 			if !filepath.IsAbs(binary) {
 				continue
 			}
 			check, cancel := context.WithTimeout(ctx, 2*time.Second)
-			output, err := exec.CommandContext(check, binary, "--version").Output()
+			output, err := backgroundCommand(check, binary, "--version").Output()
 			cancel()
 			if err != nil || !supported(name, string(output)) {
 				continue
@@ -576,12 +599,15 @@ func gatewayCommand(ctx context.Context) (*exec.Cmd, error) {
 			if name == "bun" {
 				args = []string{"--no-install", "--no-env-file"}
 			}
-			cmd := exec.CommandContext(ctx, binary, append(args, script, "--desktop")...)
+			cmd := backgroundCommand(ctx, binary, append(args, script, "--desktop")...)
 			cmd.Dir = work
 			cmd.Env = append(cmd.Environ(), proxyEnv(ctx)...)
 			cmd.Env = append(cmd.Env, "TOKEN_FREE_MODEL_HOME="+work, "PATH="+gatewayPath(binary, os.Getenv("PATH")))
 			return cmd, nil
 		}
+	}
+	if runtime.GOOS == "windows" && desktopBuild != "" {
+		return nil, errors.New("未能启动内置 Node.js，请重新安装 TF 或完整解压 ZIP")
 	}
 	return nil, errors.New("请安装 Node.js 22.15+ 或 Bun 1.4.5+，然后重新打开应用")
 }
@@ -595,7 +621,10 @@ func gatewayPath(binary, path string) string {
 			dirs = append(dirs, dir)
 		}
 	}
-	return strings.Join(append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"), string(os.PathListSeparator))
+	if runtime.GOOS != "windows" {
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
+	}
+	return strings.Join(dirs, string(os.PathListSeparator))
 }
 
 func supported(name, output string) bool {

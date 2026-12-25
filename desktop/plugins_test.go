@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +43,13 @@ func TestPluginInput(t *testing.T) {
 		if pluginDeadline(op) == 0 {
 			t.Fatalf("missing command %s", op)
 		}
+	}
+	if runtime.GOOS == "windows" {
+		path := filepath.SplitList(gatewayPath(`C:\TF\runtime\node.exe`, `C:\Tools;relative;D:\Tools`))
+		if !slices.Equal(path, []string{`C:\TF\runtime`, `C:\Tools`, `D:\Tools`}) {
+			t.Fatal(path)
+		}
+		return
 	}
 	path := filepath.SplitList(gatewayPath("/custom/bin/node", "/usr/bin:/bin"))
 	if path[0] != "/custom/bin" || !slices.Contains(path, "/opt/homebrew/bin") || !slices.Contains(path, "/usr/local/bin") || !slices.Contains(path, "/usr/bin") {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -257,15 +258,22 @@ func runMagpieCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	for _, root := range []string{"/Applications", filepath.Join(home, "Applications")} {
-		bin := filepath.Join(root, "magpie.app", "Contents", "MacOS", "magpie")
+	bins := []string{"/Applications/magpie.app/Contents/MacOS/magpie", filepath.Join(home, "Applications/magpie.app/Contents/MacOS/magpie")}
+	if runtime.GOOS == "windows" {
+		bin, err := exec.LookPath("magpie.exe")
+		if err != nil || !filepath.IsAbs(bin) {
+			return errors.New("请将 Magpie 命令行加入 PATH")
+		}
+		bins = []string{bin}
+	}
+	for _, bin := range bins {
 		if _, err := os.Stat(bin); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		// No shell, credentials, or CLI output in the WebView or logs.
-		return exec.CommandContext(ctx, bin, args...).Run()
+		return backgroundCommand(ctx, bin, args...).Run()
 	}
 	return errors.New("未找到 Magpie")
 }

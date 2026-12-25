@@ -1,12 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"os/exec"
 	"slices"
-	"time"
 )
 
 func ccSwitchAddress(state map[string]any) (string, error) {
@@ -54,9 +51,7 @@ func (g *Gateway) AddToCCSwitch(app, model string, follow bool) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.ccswitch.desktop", link).Run(); err != nil {
+	if err := openExternal(link, "com.ccswitch.desktop"); err != nil {
 		return errors.New("未能打开 CC Switch，请确认已安装并支持链接导入")
 	}
 	return nil

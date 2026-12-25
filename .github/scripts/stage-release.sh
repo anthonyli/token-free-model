@@ -37,6 +37,11 @@ case "$1" in
     label="TF $tag · $chip · macOS 13.0+"
     gh release upload "$tag" --clobber "$base.dmg#$label · 安装包.dmg" "$base.zip#$label · 自动更新.zip"
     ;;
+  windows)
+    base="dist/installers/$version/TFM-$version-windows-amd64"
+    label="TF $tag · Windows x64"
+    gh release upload "$tag" --clobber "$base-setup.exe#$label · 安装包.exe" "$base.zip#$label · 免安装版.zip"
+    ;;
   finish)
     # Re-read the actual draft, then lock the title before local signing.
     dir=$(mktemp -d)
@@ -49,6 +54,7 @@ case "$1" in
       base="TFM-$version-macos-$arch"
       files+=("$base.dmg" "$base.zip")
     done
+    files+=("TFM-$version-windows-amd64-setup.exe" "TFM-$version-windows-amd64.zip")
     sha256sum "${files[@]}" > SHA256SUMS
     cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
     gh release upload "$tag" --clobber SHA256SUMS

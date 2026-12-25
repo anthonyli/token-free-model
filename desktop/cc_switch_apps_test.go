@@ -23,6 +23,7 @@ func TestCCSwitchVisibleOrder(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	g := &Gateway{last: state}
 	expect := func(names ...string) {
 		t.Helper()

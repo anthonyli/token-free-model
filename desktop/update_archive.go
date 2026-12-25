@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 )
 
 const (
@@ -35,7 +34,7 @@ func openUpdateArchive(ctx context.Context, path string, m updateManifest) (*os.
 	if !m.valid() {
 		return nil, errors.New("更新清单无效。")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openArchiveFile(path)
 	if err != nil {
 		return nil, err
 	}

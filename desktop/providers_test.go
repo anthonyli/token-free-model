@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,7 @@ func isolatedSettings(t *testing.T, script string) string {
 		t.Setenv("TEST_GATEWAY_ROOT", root)
 		fixture(t, repo, `
 (async () => {
+  process.env.TEST_GATEWAY_ROOT = require('node:url').pathToFileURL(process.env.TEST_GATEWAY_ROOT).href;
   if (process.argv[2] === '--settings-flags') return import(process.env.TEST_GATEWAY_ROOT+'/bin/server.js');
 `+script+`
 })();`)
@@ -250,7 +252,7 @@ func TestProviderPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := filepath.Join(work, ".tfm", providersFile)
-	if info, err := os.Stat(stored); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(stored); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal("settings file permissions")
 	}
 	settings, err := g.ProviderSettings()
@@ -683,8 +685,10 @@ func TestProviderRuntimes(t *testing.T) {
 			work := t.TempDir()
 			script := filepath.Join(work, "check.mjs")
 			const check = `
-const { loadWorkspace } = await import(process.env.PRESET_ROOT+'/workspace.js');
-const { normalizeConfig } = await import(process.env.PRESET_ROOT+'/config.js');
+import { pathToFileURL } from 'node:url';
+const root = pathToFileURL(process.env.PRESET_ROOT).href;
+const { loadWorkspace } = await import(root+'/workspace.js');
+const { normalizeConfig } = await import(root+'/config.js');
 if (process.env.ARK_API_KEY || process.argv.some(arg => arg.includes('sample-'))) process.exit(4);
 const { config, env } = loadWorkspace({desktop:true});
 const { providers } = normalizeConfig(config, env);

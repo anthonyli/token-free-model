@@ -28,10 +28,14 @@ function renderUpdate() {
   motion.text(updateButton.lastElementChild,label);
 
   const {currentVersion,onlineVersion,onlineCheck}=updateState;
+  const manual=onlineCheck==='manual';
+  autoDownload.hidden=manual;
+  motion.text(checkUpdates,manual?'前往 GitHub':'检查更新');
   const checking=onlineCheck==='checking';
   const unavailable=onlineCheck==='unavailable';
   motion.text($('currentVersion'),currentVersion?'TF v'+currentVersion:'开发版');
   const checkHint={
+    manual:'Windows 版请从 GitHub 下载最新安装包或免安装版。',
     checking:'正在检查 GitHub 正式版…',
     checked:onlineVersion?'GitHub 有新版本 v'+onlineVersion:'GitHub 暂无可用更新',
     failed:'未能完成 GitHub 更新检查，请重试。',
@@ -82,7 +86,7 @@ updateButton.onclick=async()=>{
 checkUpdates.onclick=async()=>{
   checkUpdates.disabled=true;
   try { await call('CheckForUpdates'); }
-  catch { notify('无法检查 GitHub 更新，请重试'); }
+  catch { notify(updateState?.onlineCheck==='manual'?'无法打开 GitHub，请检查默认浏览器':'无法检查 GitHub 更新，请重试'); }
   finally { await pollUpdates(); }
 };
 autoDownload.onclick=async()=>{

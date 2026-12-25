@@ -38,6 +38,7 @@ if [ "$1" = sign ]; then
     base="TFM-$version-macos-$arch"
     set -- "$@" "$base.dmg" "$base.zip"
   done
+  set -- "$@" "TFM-$version-windows-amd64-setup.exe" "TFM-$version-windows-amd64.zip"
   tmp=$(mktemp -d "$PWD/.tf-sign.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   shasum -a 256 "$@" > "$tmp/check"

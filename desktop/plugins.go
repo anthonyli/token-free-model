@@ -1,12 +1,10 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -114,7 +112,5 @@ func validPluginLoginURL(link string) bool {
 }
 
 func openPluginLogin(link string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "/usr/bin/open", link).Run()
+	return openExternal(link, "")
 }

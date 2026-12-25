@@ -26,7 +26,7 @@ import (
 //go:embed release.pub
 var updatePublicKey string
 
-// Injected by build.sh. A development binary must never replace its parent directory.
+// Injected by the desktop build scripts. A development binary must never replace its parent directory.
 var desktopBuild string
 
 type updateManifest struct {
@@ -170,6 +170,9 @@ func (u *desktopUpdater) requestCheck() error {
 }
 
 func (g *Gateway) CheckForUpdates() error {
+	if runtime.GOOS == "windows" && g.updates == nil {
+		return openExternal("https://github.com/anthonyli/token-free-model/releases/latest", "")
+	}
 	return g.updates.requestCheck()
 }
 
@@ -279,6 +282,9 @@ func (g *Gateway) UpdateStatus() updateStatus {
 	}
 	u := g.updates
 	if u == nil {
+		if runtime.GOOS == "windows" {
+			s.OnlineCheck, s.AutoDownload = "manual", false
+		}
 		return s
 	}
 	s.Busy = g.Snapshot()["busy"] == true

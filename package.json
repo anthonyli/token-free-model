@@ -1,6 +1,6 @@
 {
   "name": "token-free-model",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "git+https://github.com/anthonyli/token-free-model.git" },
   "homepage": "https://github.com/anthonyli/token-free-model#readme",
@@ -23,6 +23,7 @@
     "magpie:pack": "mkdir -p dist && npm pack ./plugins/token-free-model-plugin --pack-destination dist",
     "desktop:build": "./desktop/build.sh",
     "desktop:package": "./desktop/build.sh package",
+    "desktop:windows": "node desktop/package-windows.mjs",
     "desktop:sign": "./desktop/installer.sh sign",
     "desktop:release": "./desktop/build.sh release",
     "test:bun": "bun test --no-env-file ./test/",

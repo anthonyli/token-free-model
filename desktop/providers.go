@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -56,9 +57,7 @@ func (g *Gateway) OpenProvider(id string) error {
 	if !ok {
 		return errors.New("未知供应商")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if exec.CommandContext(ctx, "/usr/bin/open", link).Run() != nil {
+	if openExternal(link, "") != nil {
 		return errors.New("无法打开供应商网站")
 	}
 	return nil
@@ -156,7 +155,7 @@ type externalSettings map[string]bool
 func probeExternal(ctx context.Context, cmd *exec.Cmd) (externalSettings, error) {
 	check, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	p := exec.CommandContext(check, cmd.Path, cmd.Args[1:]...)
+	p := backgroundCommand(check, cmd.Path, cmd.Args[1:]...)
 	p.Args[len(p.Args)-1] = "--settings-flags"
 	p.Dir, p.Env = cmd.Dir, cmd.Env
 	body, err := p.Output()
@@ -287,7 +286,7 @@ func readProviders(work string) (providerEntries, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return entries, nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 1<<20 {
+	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) || info.Size() > 1<<20 {
 		return nil, errStorage
 	}
 	f, err := dir.Open(providersFile)
