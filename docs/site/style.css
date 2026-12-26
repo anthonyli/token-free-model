@@ -150,7 +150,7 @@ pre button:hover { color: #ffab78; }
 @media (max-width: 800px) {
   .home main { padding-block: 34px 8px; }
   .home h1 { line-height: 1.28; font-size: clamp(36px, 9.8vw, 62px); }
-  h1 span { display: block; }
+  h1 span, .home .intro span { display: block; }
   .home .intro { width: min(100%, 370px); margin: 20px auto 0; }
   .landscape { height: clamp(202px, 29vh, 310px); background-size: auto 100%; }
   .action { padding: 0 16px; font-size: 16px; gap: 7px; }
