@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fffbf3">
+  <title>TF · Token 自由 — 免费额度用完，自动换个模型</title>
+  <meta name="description" content="用 TF 管理本地模型和云端免费模型。遇到限流或额度用完，TF 会尝试下一个可用模型。下载 macOS 或 Windows 桌面版，查看更新日志和接入指南。">
+  <link rel="icon" href="site/tf.svg">
+  <link rel="stylesheet" href="site/style.css">
+  <script defer src="site/site.js"></script>
+</head>
+<body class="home">
+  <header>
+    <a class="brand" href="./"><img src="site/tf.svg" width="38" height="38" alt="TF">Token 自由</a>
+    <nav aria-label="主导航">
+      <a href="https://github.com/anthonyli/token-free-model/blob/main/docs/desktop.md" data-dialog="guide">使用指南</a>
+      <a href="developers/">开发者</a>
+      <a class="github" href="https://github.com/anthonyli/token-free-model" aria-label="GitHub 仓库">
+        <svg aria-hidden="true"><use href="site/icons.svg#github"/></svg><span>GitHub</span>
+      </a>
+    </nav>
+  </header>
+  <main>
+    <h1>免费额度用完了？<span>自动换个模型</span></h1>
+    <p class="intro">用 TF 管理本地模型和云端免费模型，<wbr>在你熟悉的 AI 应用里接着聊。</p>
+    <div class="downloads">
+      <a class="action mac" href="https://github.com/anthonyli/token-free-model/releases/latest" data-dialog="mac">
+        <svg aria-hidden="true"><use href="site/icons.svg#apple"/></svg>下载 macOS 版
+        <svg class="chevron" aria-hidden="true"><use href="site/icons.svg#down"/></svg>
+      </a>
+      <a class="action win" href="https://github.com/anthonyli/token-free-model/releases/latest" data-dialog="windows">
+        <svg aria-hidden="true"><use href="site/icons.svg#windows"/></svg>下载 Windows 版
+        <svg class="chevron" aria-hidden="true"><use href="site/icons.svg#down"/></svg>
+      </a>
+    </div>
+    <div class="meta">
+      <a href="https://github.com/anthonyli/token-free-model/releases/tag/v0.0.7" data-release><span data-version>v0.0.7</span></a>
+      <time datetime="2026-12-26" data-date>2026.12.26</time>
+      <a href="https://github.com/anthonyli/token-free-model/releases" data-dialog="notes">更新日志 <svg aria-hidden="true"><use href="site/icons.svg#right"/></svg></a>
+    </div>
+  </main>
+  <div class="landscape" aria-hidden="true"></div>
+
+  <dialog id="mac" aria-labelledby="mac-title">
+    <h2 id="mac-title">下载 macOS 版</h2>
+    <p>需要 macOS 13 或更高版本。请先安装 <a href="https://nodejs.org/zh-cn/download">Node.js 22.15+</a> 或 <a href="https://bun.sh/">Bun 1.4.5+</a>。</p>
+    <div class="files">
+      <a data-file="macos-arm64.dmg" href="https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/TFM-0.0.7-macos-arm64.dmg">Apple 芯片 <small>M 系列 · DMG</small></a>
+      <a data-file="macos-amd64.dmg" href="https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/TFM-0.0.7-macos-amd64.dmg">Intel 芯片 <small>Intel Mac · DMG</small></a>
+    </div>
+    <p>在苹果菜单的「关于本机」里查看芯片。打开 DMG 后，将 TF 拖到「应用程序」。当前版本尚未经过 Apple 公证。</p>
+    <div class="links"><a href="https://github.com/anthonyli/token-free-model/releases/tag/v0.0.7" data-release>GitHub <span data-version>v0.0.7</span> ↗</a><a data-file="SHA256SUMS" href="https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/SHA256SUMS">SHA256 校验值</a></div>
+  </dialog>
+  <dialog id="windows" aria-labelledby="win-title">
+    <h2 id="win-title">下载 Windows 版</h2>
+    <p>适用于 Windows 10 / 11 x64。已内置 Node.js，需要 <a href="https://developer.microsoft.com/microsoft-edge/webview2/">Microsoft Edge WebView2</a>。</p>
+    <div class="files">
+      <a data-file="windows-amd64-setup.exe" href="https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/TFM-0.0.7-windows-amd64-setup.exe">安装版 <small>双击安装 · EXE</small></a>
+      <a data-file="windows-amd64.zip" href="https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/TFM-0.0.7-windows-amd64.zip">免安装版 <small>解压使用 · ZIP</small></a>
+    </div>
+    <p>免安装版请完整解压后打开 TF.exe。当前版本未做代码签名，运行前请核对校验值。</p>
+    <div class="links"><a href="https://github.com/anthonyli/token-free-model/releases/tag/v0.0.7" data-release>GitHub <span data-version>v0.0.7</span> ↗</a><a data-file="SHA256SUMS" href="https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/SHA256SUMS">SHA256 校验值</a></div>
+  </dialog>
+  <dialog id="guide" aria-labelledby="guide-title">
+    <h2 id="guide-title">第一次用 TF</h2>
+    <ol>
+      <li><strong>启用一个渠道</strong>打开 TF 的「免费渠道」，找到 OpenRouter，填入<a href="https://openrouter.ai/settings/keys">自己的 Key</a>，点「保存并启用」。</li>
+      <li><strong>确认有可用模型</strong>到「模型目录」查看。想要自动切换，至少要有两个能处理同类任务的可用模型。</li>
+      <li><strong>接入你的 AI 应用</strong>在「应用接入」复制本机地址，填入兼容 OpenAI 的客户端，模型名填 <code>auto</code>。使用时保持 TF 运行。</li>
+    </ol>
+    <p>回答开始前，TF 可能把请求发给其他已启用的渠道。免费额度和计费规则由各平台决定。</p>
+    <div class="links">
+      <a href="https://github.com/anthonyli/token-free-model/blob/main/docs/desktop.md">桌面端文档 ↗</a>
+      <a href="https://github.com/anthonyli/token-free-model/blob/main/PRIVACY.md">隐私政策 ↗</a>
+      <a href="https://github.com/anthonyli/token-free-model/issues">反馈问题 ↗</a>
+    </div>
+  </dialog>
+  <dialog id="notes" aria-labelledby="notes-title">
+    <h2 id="notes-title">更新日志</h2>
+    <div class="history">
+      <article>
+        <a href="https://github.com/anthonyli/token-free-model/releases/tag/v0.0.7">v0.0.7 ↗</a><time datetime="2026-12-26">2026.12.26</time>
+        <p>新增 Windows 安装版和免安装版。升级时保留 Gemini 模型列表和每日上限。模型目录会排除冷却中或额度已用完的型号，方便查看当前可用数量。</p>
+      </article>
+      <article>
+        <a href="https://github.com/anthonyli/token-free-model/releases/tag/v0.0.6">v0.0.6 ↗</a><time datetime="2026-12-21">2026.12.21</time>
+        <p>一把 Google AI Studio 密钥可以接入多个 Gemini 和 Gemma 型号。遇到限流时，TF 会尝试其他符合条件的型号。</p>
+      </article>
+      <article>
+        <a href="https://github.com/anthonyli/token-free-model/releases/tag/v0.0.5">v0.0.5 ↗</a><time datetime="2026-12-21">2026.12.21</time>
+        <p>支持用 Google AI Studio 免费项目调用 Gemini Helium，修复部分密钥被误判为不可用的问题。</p>
+      </article>
+    </div>
+    <div class="links"><a href="https://github.com/anthonyli/token-free-model/releases">在 GitHub 查看全部版本和安装包 ↗</a></div>
+  </dialog>
+</body>
+</html>

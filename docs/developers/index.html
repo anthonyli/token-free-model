@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fffbf3">
+  <title>开发者 · TF — Token 自由</title>
+  <meta name="description" content="用兼容 OpenAI 的 HTTP 接口、CLI 或 Node.js SDK 接入 TF，自动选择可用的免费模型。">
+  <link rel="icon" href="../site/tf.svg">
+  <link rel="stylesheet" href="../site/style.css">
+  <script defer src="../site/site.js"></script>
+</head>
+<body class="developers">
+  <header>
+    <a class="brand" href="../"><img src="../site/tf.svg" width="38" height="38" alt="TF">Token 自由</a>
+    <nav aria-label="主导航">
+      <a href="../">桌面版</a>
+      <a href="https://github.com/anthonyli/token-free-model/blob/main/docs/api.md">API 文档</a>
+      <a class="github" href="https://github.com/anthonyli/token-free-model" aria-label="GitHub 仓库">
+        <svg aria-hidden="true"><use href="../site/icons.svg#github"/></svg><span>GitHub</span>
+      </a>
+    </nav>
+  </header>
+  <main>
+    <h1>接入 TF</h1>
+    <p class="intro">把模型名设为 <code>auto</code>，TF 会在已启用的模型中选择，遇到限流时自动尝试下一个。</p>
+    <div class="tabs" role="group" aria-label="接入方式" hidden>
+      <button aria-controls="http" aria-pressed="true">HTTP API</button>
+      <button aria-controls="cli" aria-pressed="false">CLI</button>
+      <button aria-controls="sdk" aria-pressed="false">Node.js SDK</button>
+    </div>
+    <section id="http" aria-label="HTTP API">
+      <p>已在桌面版启用模型？在兼容 OpenAI 的应用里填入「应用接入」中的地址。也可以用下面的命令测试默认的本机免密接口。</p>
+      <pre><code>curl -i http://127.0.0.1:3426/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"auto","messages":[{"role":"user","content":"你好"}]}'</code></pre>
+      <p>启用鉴权后，请加上 <code>-H "Authorization: Bearer $GATEWAY_API_KEY"</code>。响应头 <code>X-Gateway-Provider</code> 和 <code>X-Gateway-Model</code> 标明实际渠道和模型。</p>
+    </section>
+    <section id="cli" aria-label="CLI">
+      <p>需要 Node.js 22.15+。在 macOS 或 Linux 上，先运行已加载模型的 Ollama 或 LM Studio，再到空目录执行以下命令。</p>
+      <pre><code>npm install -g <span data-package>https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/token-free-model-0.0.7.tgz</span>
+tfm start</code></pre>
+      <p>保持网关运行，另开终端执行 HTTP API 示例。没有本地模型时，可将第二行换成 <code>KILO_FREE=1 tfm start</code>。Kilo 免费模型可能记录输入输出，仅用非敏感内容测试。</p>
+    </section>
+    <section id="sdk" aria-label="Node.js SDK">
+      <p>需要 Node.js 22.15+。在已配置模型来源的项目目录安装 SDK，直接在服务端调用。</p>
+      <pre><code>npm install <span data-package>https://github.com/anthonyli/token-free-model/releases/download/v0.0.7/token-free-model-0.0.7.tgz</span></code></pre>
+      <p>保存为 <code>chat.mjs</code>，运行 <code>node chat.mjs</code>。无需另外启动网关。</p>
+      <pre><code>import { createGateway } from 'token-free-model';
+
+const tf = await createGateway();
+try {
+  const result = await tf.chatCompletions({
+    model: 'auto',
+    messages: [{ role: 'user', content: '你好' }],
+  });
+  console.log(result.choices[0].message.content);
+} finally {
+  tf.close();
+}</code></pre>
+    </section>
+    <div class="links">
+      <a href="https://github.com/anthonyli/token-free-model/releases/tag/v0.0.7" data-release>Release <span data-version>v0.0.7</span> ↗</a>
+      <a href="https://github.com/anthonyli/token-free-model/blob/main/docs/configuration.md">模型配置 ↗</a>
+      <a href="https://github.com/anthonyli/token-free-model/tree/main/examples">示例代码 ↗</a>
+      <a href="https://github.com/anthonyli/token-free-model/tree/main/deploy">Docker ↗</a>
+      <a href="https://github.com/anthonyli/token-free-model/issues">Issues ↗</a>
+    </div>
+  </main>
+</body>
+</html>
